@@ -1,0 +1,5 @@
+module CSawt [system] {
+    header "sawt.h"
+    link "sawt_core"
+    export *
+}

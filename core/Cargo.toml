@@ -1,0 +1,30 @@
+[package]
+name = "sawt-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "MIT"
+description = "Local dictation core: model catalog, downloads, transcription, and evaluation"
+
+[lib]
+name = "sawt_core"
+crate-type = ["rlib", "staticlib"]
+
+[[bin]]
+name = "sawt"
+path = "src/bin/sawt.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[dependencies]
+hound = "3.5.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+transcribe-cpp = "=0.4.1"
+ureq = "3.5.0"

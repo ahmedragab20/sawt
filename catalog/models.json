@@ -1,0 +1,178 @@
+{
+  "schema": 1,
+  "updated": "2026-11-01",
+  "default_model": "parakeet-ultra",
+  "vad_model": "silero-vad-v6.2",
+  "models": [
+    {
+      "id": "parakeet-ultra",
+      "name": "Parakeet Ultra",
+      "role": "transcribe",
+      "summary": "Fast and accurate for English and European languages.",
+      "languages": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"],
+      "language_mode": "none",
+      "streams": false,
+      "vocabulary": "fork-only",
+      "accuracy": [
+        { "metric": "WER", "percent": 1.80, "language": "en", "dataset": "LibriSpeech test-clean", "source": "transcribe.cpp conversion benchmark" }
+      ],
+      "artifact": {
+        "repository": "handy-computer/parakeet-ultra-gguf",
+        "revision": "a1539be1b849ea7463b88343e5277b373d0c4ea9",
+        "filename": "parakeet-ultra-Q8_0.gguf",
+        "size_bytes": 740363168,
+        "sha256": "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
+        "license": "CC-BY-4.0"
+      }
+    },
+    {
+      "id": "cohere-transcribe-arabic-07-2026",
+      "name": "Cohere Transcribe Arabic",
+      "role": "transcribe",
+      "summary": "Arabic with dialects and Arabic-English code-switching. Strong English too.",
+      "languages": ["ar", "en"],
+      "language_mode": "required",
+      "streams": false,
+      "vocabulary": "none",
+      "accuracy": [
+        { "metric": "WER", "percent": 11.06, "language": "ar", "dataset": "FLEURS test (ar_eg, Egyptian dialect)", "source": "transcribe.cpp model card" },
+        { "metric": "WER", "percent": 4.88, "language": "en", "dataset": "FLEURS test", "source": "transcribe.cpp model card" },
+        { "metric": "WER", "percent": 1.34, "language": "en", "dataset": "LibriSpeech test-clean", "source": "transcribe.cpp model card" }
+      ],
+      "artifact": {
+        "repository": "handy-computer/cohere-transcribe-arabic-07-2026-gguf",
+        "revision": "11a54d6895f94cce78d0ece142b8e552e7822539",
+        "filename": "cohere-transcribe-arabic-07-2026-Q8_0.gguf",
+        "size_bytes": 2410655136,
+        "sha256": "910de5c9c57f9fd8a280e1701f9cd96f63768878c1ca9e4ecf23638a5e0fef16",
+        "license": "Apache-2.0"
+      }
+    },
+    {
+      "id": "cohere-transcribe-03-2026",
+      "name": "Cohere Transcribe",
+      "role": "transcribe",
+      "summary": "Lowest published clean-speech English error in this list. Language hint required.",
+      "languages": ["en", "fr", "de", "es", "it", "pt", "nl", "pl", "el", "ar", "ja", "zh", "vi", "ko"],
+      "language_mode": "required",
+      "streams": false,
+      "vocabulary": "none",
+      "accuracy": [
+        { "metric": "WER", "percent": 1.27, "language": "en", "dataset": "LibriSpeech test-clean", "source": "transcribe.cpp model card" }
+      ],
+      "artifact": {
+        "repository": "handy-computer/cohere-transcribe-03-2026-gguf",
+        "revision": "7353b6040bdc1be9e5a3823d99d5fe12afe88264",
+        "filename": "cohere-transcribe-03-2026-Q8_0.gguf",
+        "size_bytes": 2410655232,
+        "sha256": "931916663432fd895423a4291a8400221802b288967ca2d435fc5e3141c9e71e",
+        "license": "Apache-2.0"
+      }
+    },
+    {
+      "id": "qwen3-asr-1.7b",
+      "name": "Qwen3-ASR 1.7B",
+      "role": "transcribe",
+      "summary": "Broad language coverage with strong accuracy and vocabulary hints.",
+      "languages": ["zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "fil", "fa", "el", "ro", "hu", "mk"],
+      "language_mode": "optional",
+      "streams": false,
+      "vocabulary": "prompt",
+      "accuracy": [
+        { "metric": "WER", "percent": 1.62, "language": "en", "dataset": "LibriSpeech test-clean", "source": "transcribe.cpp model card" },
+        { "metric": "WER", "percent": 3.23, "language": "en", "dataset": "FLEURS test", "source": "transcribe.cpp model card" },
+        { "metric": "WER", "percent": 14.91, "language": "ar", "dataset": "FLEURS test (ar_eg, Egyptian dialect)", "source": "transcribe.cpp model card" }
+      ],
+      "artifact": {
+        "repository": "handy-computer/Qwen3-ASR-1.7B-gguf",
+        "revision": "0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f",
+        "filename": "Qwen3-ASR-1.7B-Q8_0.gguf",
+        "size_bytes": 2185030624,
+        "sha256": "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7",
+        "license": "Apache-2.0"
+      }
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "name": "Whisper large-v3-turbo",
+      "role": "transcribe",
+      "summary": "Widest coverage, about 100 languages.",
+      "languages": ["*"],
+      "language_mode": "optional",
+      "streams": false,
+      "vocabulary": "prompt",
+      "accuracy": [
+        { "metric": "WER", "percent": 2.01, "language": "en", "dataset": null, "source": "Hex catalog, dataset not recorded" }
+      ],
+      "artifact": {
+        "repository": "handy-computer/whisper-large-v3-turbo-gguf",
+        "revision": "18ada752005f5fddef499256f9a458d0b37a203a",
+        "filename": "whisper-large-v3-turbo-Q8_0.gguf",
+        "size_bytes": 886381728,
+        "sha256": "257aa7ec9121c22c167d5e2c49e3e76b4ba0e6e27ebc13074eba0a80f8190220",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "parakeet-unified-en",
+      "name": "Parakeet Unified English",
+      "role": "transcribe",
+      "summary": "English only.",
+      "languages": ["en"],
+      "language_mode": "none",
+      "streams": true,
+      "vocabulary": "fork-only",
+      "accuracy": [
+        { "metric": "WER", "percent": 1.60, "language": "en", "dataset": null, "source": "Hex catalog, dataset not recorded" }
+      ],
+      "artifact": {
+        "repository": "handy-computer/parakeet-unified-en-0.6b-gguf",
+        "revision": "843b1b175ace04f5a89d379c79e2518c0d065b25",
+        "filename": "parakeet-unified-en-0.6b-Q8_0.gguf",
+        "size_bytes": 731357568,
+        "sha256": "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
+        "license": "NVIDIA Open Model License"
+      }
+    },
+    {
+      "id": "parakeet-tdt-ctc-110m",
+      "name": "Parakeet Small",
+      "role": "transcribe",
+      "summary": "English only. Smallest download, for low-memory machines.",
+      "languages": ["en"],
+      "language_mode": "none",
+      "streams": false,
+      "vocabulary": "fork-only",
+      "accuracy": [
+        { "metric": "WER", "percent": 2.43, "language": "en", "dataset": "LibriSpeech test-clean", "source": "Hex model watch, citing the transcribe.cpp card" }
+      ],
+      "artifact": {
+        "repository": "handy-computer/parakeet-tdt_ctc-110m-gguf",
+        "revision": "1c3f0d5378fdd358905cc410a93ed9e64f52d170",
+        "filename": "parakeet-tdt_ctc-110m-Q8_0.gguf",
+        "size_bytes": 135373280,
+        "sha256": "7dd44c74a331d788a4e5f8b16913b3feb29ced22cf5613aad0e0f6cd30516296",
+        "license": "CC-BY-4.0"
+      }
+    },
+    {
+      "id": "silero-vad-v6.2",
+      "name": "Silero VAD",
+      "role": "vad",
+      "summary": "Trims silence before transcription.",
+      "languages": ["*"],
+      "language_mode": "none",
+      "streams": true,
+      "vocabulary": "none",
+      "accuracy": [],
+      "artifact": {
+        "repository": "handy-computer/silero-vad-v6.2-gguf",
+        "revision": "a9b2d61c20ae4ddf3644edb34969e8185a485448",
+        "filename": "silero-vad-v6.2-F32.gguf",
+        "size_bytes": 1241056,
+        "sha256": "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
+        "license": "MIT"
+      }
+    }
+  ]
+}

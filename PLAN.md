@@ -1,0 +1,135 @@
+# sawt
+
+Local voice dictation. Hold a key, speak, release, and the text lands in the app you are using.
+`sawt` is a working name (Arabic for "voice").
+
+Status, 2026-11-02: phases 0 and 1 done. Phases 2, 2a, and 2b are built, and phase 2 transcribes from the app binary.
+The hold-Option path still needs a hands-on test, because it needs microphone and Accessibility grants, and the water
+still needs judging by eye.
+
+## Requirements
+
+- Local-only: speech never leaves the machine.
+- Very accurate, and proven with measurements on your own voice.
+- Download and switch between models.
+- Native on macOS, native on Windows and Linux.
+- Gets better with use, from your corrections and, if you opt in, your saved voice clips.
+
+## Decisions
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| Fork or build | Build fresh | Hex (MIT) carries meetings, OpenCode, and annotate features. Its window is custom-drawn (Rune), not AppKit, and it takes no outside PRs. |
+| Engine | `transcribe.cpp` through the `transcribe-cpp` crate (0.4.1) | MIT. One API over 16 model families. Metal, Vulkan, CUDA, ROCm, and CPU. |
+| Model format | GGUF from Hugging Face | Pre-built for every supported model, and published with WER checks. |
+| Shared code | Rust core with a C ABI | Same core on every OS. roto already uses this pattern (`native/fff-bridge`, `Sources/CFFFBridge`). |
+| macOS shell | Swift, AppKit, SwiftUI, built with SwiftPM | Matches roto. Works without Xcode. |
+| Windows shell | Rust tray app on Win32 APIs | Provisional, decided when that phase starts. |
+| Linux shell | GTK4 tray app, X11 and Wayland portals | Provisional, decided when that phase starts. |
+| Network | Model downloads only | Pinned revision, SHA-256 checked. No telemetry, no cloud rewriting, no account. |
+| Water look | The app's own `CABackdropLayer`, `CASDFLayer`, and `glassBackground` filter, which are the private parts of `NSGlassEffectView`. A masked `NSVisualEffectView` as frost where they're missing or Reduce Transparency is on | Apple's clear glass greys and frosts what's behind it, so the app sets its own recipe. The window server does the bending, so there's no Screen Recording, and the app learns one brightness number. The Models window is one sheet of the same glass, with a veil a colour matrix works out per pixel, so it needs no number at all. Found by name at runtime, with no private symbols linked. Boards: https://claude.ai/artifact/AW5WgXyNUnZB7XB3q85TzG |
+
+## Architecture
+
+```
+macOS shell (Swift)   Windows shell     Linux shell
+  hotkey, mic, paste, menu bar, model window
+        |                 |                |
+        +------ C ABI ----+----------------+
+                     |
+              Rust core
+              catalog and downloads (catalog/models.json)
+              silence trimming (Silero VAD)
+              transcription (transcribe-cpp)
+              vocabulary and corrections
+              WER evaluation (shared CLI)
+```
+
+## Accuracy
+
+1. Pick the right model per language. See the table below.
+2. Trim silence with Silero VAD. Whisper-style models invent text on silence.
+3. Apply your vocabulary: engine hints where the model supports them, then corrections.
+4. Measure. `sawt eval` scores each model on clips of your own voice, with word error rate and term recall.
+
+Step 4 is what decides the default. Published benchmarks use clean, read speech, not a laptop mic.
+
+Published error rates, all Q8 quantization. Only compare figures in the same column.
+
+| Model | Size | LibriSpeech clean (en) | FLEURS en | FLEURS ar (Egyptian) |
+| --- | --- | --- | --- | --- |
+| Cohere Transcribe | 2.41 GB | 1.27% | not checked | not checked |
+| Cohere Transcribe Arabic | 2.41 GB | 1.34% | 4.88% | 11.06% |
+| Parakeet Unified English | 0.73 GB | 1.60% (dataset unconfirmed) | n/a | n/a |
+| Qwen3-ASR 1.7B | 2.19 GB | 1.62% | 3.23% | 14.91% |
+| Parakeet Ultra | 0.74 GB | 1.80% | not checked | n/a |
+| Whisper large-v3-turbo | 0.89 GB | 2.01% (dataset unconfirmed) | not checked | not checked |
+| Parakeet Small | 0.14 GB | 2.43% | not checked | n/a |
+
+Sources: transcribe.cpp model cards, and Hex's model catalog where marked unconfirmed.
+
+Measured on this M1 Pro (16 GB, Metal, Q8), on clips from macOS `say`:
+
+| Model | 6.1 s clip | 31.1 s clip | 11.1 s Arabic clip | WER on the 2 English clips |
+| --- | --- | --- | --- | --- |
+| Parakeet Ultra | 164 ms (37x) | 757 ms (41x) | n/a | 1.67% |
+| Cohere Transcribe Arabic | 302 ms (20x) | 1561 ms (20x) | 548 ms (20x) | 1.67% |
+| Whisper large-v3-turbo | 1030 ms (6x) | 2223 ms (14x) | 1114 ms (10x) | 2.50% |
+
+- These show speed and that each model runs. They don't rank accuracy: synthetic speech and two clips can't do that.
+- The one Arabic clip scored 29.41% on both models. That is one clip of a synthetic voice, so it decides nothing.
+- Whisper dropped the first word and most punctuation of the long clip's first chunk.
+- Peak footprint was 126 to 150 MB. It leaves out the mapped weights, which are file-backed and can be reclaimed.
+- A model's first run after download or reboot takes seconds longer. The app prewarms, so dictation doesn't wait.
+
+Known limits:
+
+- Parakeet vocabulary biasing is not in `transcribe-cpp` 0.4.1. Hex carries it in its own fork.
+- Cohere models take no vocabulary, so only text corrections apply to them.
+- Cohere needs a language hint and has no auto-detect.
+- Upstream docs list Qwen3-ASR 1.7B at 30 languages. Hex's notes say 52. The catalog uses the 30.
+- Parakeet Unified uses the NVIDIA Open Model License, so review it before distributing.
+
+## Learning from your voice
+
+`transcribe.cpp` only runs models, and GGUF weights never change in use. So improvement happens in three separate layers:
+
+1. **Corrections.** Fix a transcript in History, and sawt compares it with what the model heard, then offers a rule or
+   vocabulary term. Works with every model, takes effect on the next dictation, and stores no audio. Real-word mistakes
+   ("Hanks" for "Hex") can't be fixed by blind replacement, so those rules need context or a model that takes hints.
+2. **Your voice dataset.** Off by default. When on, sawt keeps audio with its corrected text in a local folder you can
+   delete at any time. `sawt eval` uses it to re-rank models on how you actually speak.
+3. **Personal fine-tune.** Train on that dataset, convert to GGUF, and load it as a new catalog entry. Adopt it only if it
+   beats the best stock model on clips held out of training. Training lives outside the app in an optional tool, so the
+   app never depends on Python.
+
+Layer 3 is proven only in part. Fine-tuned models do run in this engine: ivrit.ai Whisper cut Hebrew errors by 38%
+compared with stock Whisper on the same test, using a community-scale dataset. Still unknown: training on a 16 GB M1 Pro,
+how much of one person's audio is enough, and whether a Whisper fine-tune can beat Cohere's stock accuracy. Decide after
+the spike in phase 6.
+
+## Phases
+
+| # | Phase | Done when | Status | Estimate |
+| --- | --- | --- | --- | --- |
+| 0 | Spike | `transcribe-cpp` builds without Xcode and transcribes on Metal. Speed recorded for this M1 Pro. | Done | |
+| 1 | Rust core and CLI | `sawt models pull`, `sawt transcribe`, and `sawt eval` work. Tests pass. | Done | |
+| 2 | macOS app | Hold Option in any app, speak, text pastes. Model window downloads and switches models. | Built, hands-on test pending | |
+| 2a | Spoken lists | Spoken cues in English and Arabic paste as bullet, numbered, and to-do lists, as plain text in any app. | Built, hands-on test pending | |
+| 2b | Water look | The pill is water that moves with your voice, the Models window is a sheet of glass with a pool of water under the model in use, and interrupted downloads offer Resume and Discard. | Built, judging by eye pending | |
+| 3 | Accuracy and learning | Recorded corpus of your voice, models ranked, default chosen, vocabulary added. Corrections become rules. Opt-in voice dataset works. | Not started | 2 days, plus 20 min recording |
+| 4 | Linux | Core tests pass in a Linux container, shell works on a real desktop. | Not started | 2 to 3 days |
+| 5 | Windows | Shell works on a real Windows PC. | Not started | 2 to 3 days |
+| 6 | Personal fine-tune spike | One fine-tune trained, converted to GGUF, and scored on held-out clips of your voice. Go or no-go recorded. | Not started | 1 to 2 days of work, training time unmeasured |
+
+## Risks
+
+- The Linux and Windows desktop shells cannot be tested on this Mac.
+- The water and the Models window's glass rely on private Core Animation layers and filter settings, looked up by name
+  at runtime. A missing one falls back to frost, but an update that keeps the names and changes what they do could draw nothing. Only checked on
+  macOS 27. It also keeps the app off the Mac App Store, which the event tap and Accessibility already do.
+- The moving pool costs about 5% of one core on this M1 Pro while Option is held, plus about 7 points in the window
+  server. Frost costs 30 to 35%, plus 12 to 14, because it redraws a mask every frame. Both stop once the water settles.
+- Saved voice clips are sensitive data. Keep them opt-in, local, owner-only, and deletable.
+- ggml aborts in a static destructor if a model is still loaded at exit. The app leaves with `_exit`, and the CLI frees
+  its engine first; any new shell has to do one or the other.
