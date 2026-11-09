@@ -68,6 +68,10 @@ something's wrong. With a finger
 resting on a Force Touch trackpad, you feel each one as well. sawt never records its own sounds. Turn off **Sound
 Effects** or **Haptic Feedback** in the menu to stop either.
 
+sawt starts on the text while you are still holding Option: each time you pause, it transcribes what you have said so
+far, so little is left to do when you let go. The text is the same either way. A model you haven't used for five
+minutes gives part of its memory back and loads again, in a fraction of a second, with your next hold.
+
 A cancelled download keeps what it fetched. **Manage Models…** shows how much, with **Resume** to continue from there and
 **Discard** to delete it.
 
@@ -95,6 +99,40 @@ comes out numbered. Turn off **Format Spoken Lists** in the menu if that gets in
 Lists are pasted as plain text, so they work in any app. Apps that read Markdown show them as real lists; others show
 the characters as written.
 
+## Spoken edits
+
+Correct yourself out loud and sawt pastes only what you meant. These cues work in English.
+
+| Say | Pastes |
+| --- | --- |
+| "Let's meet at 3 PM, no wait, 4 PM." | `Let's meet at 4 PM.` |
+| "Forward the invoice to Sarah, sorry, I mean Sam." | `Forward the invoice to Sam.` |
+| "I need 3 apples, no wait, 5." | `I need 5 apples.` |
+| "Tell Sarah to bring the cake, no wait, Sam." | `Tell Sam to bring the cake.` |
+| "Let's meet on Tuesday, actually Wednesday." | `Let's meet on Wednesday.` |
+| "Order 3 pizzas, make that 4." | `Order 4 pizzas.` |
+| "The budget is 500 dollars. Scratch that. The budget is 700 dollars." | `The budget is $700.` |
+| "I think, um, we should, uh, ship it on Friday." | `I think we should ship it on Friday.` |
+| "Hi Sam, new paragraph. Thanks for the report. New line. See you soon." | `Hi Sam,`, a blank line, `Thanks for the report.`, `See you soon.` |
+
+Other cues: "wait, no", "actually no", "no, sorry", "or rather", "correction", and "strike that". A plain "No,"
+corrects only a short repeat of what came before, as in "Send it to John. No, to Jane.", so "We could go on Monday. No,
+Tuesday is better." pastes as said. A corrected number, day, month, or name replaces the one it corrects wherever it
+stands. "I mean", "actually", and "make that" are soft cues, because people also say them in passing: they only swap a
+number, day, month, or name for another, so "Ask Sam for the numbers. Actually, never mind." pastes as said. "Scratch
+that" takes back the last sentence, or the last item in a list said with commas. A stammered "I I" or "the the" becomes
+one word.
+
+Each cue needs a pause after it, so "Please, no, wait for me", "I mean it", and "a new line of products" paste as said.
+"Delete that" is never a cue, because it is also an ordinary instruction: "Select the old logo. Delete that." Edits run
+before lists, so "Shopping list, milk, eggs, no wait, bread." pastes `- Milk` and `- Bread`. Turn off **Apply Spoken
+Edits** in the menu to paste exactly what the model heard.
+
+`make test-real` proves this on speech: three macOS voices (American, British, and Australian) say each example to a
+file, each downloaded Parakeet model (Ultra and Unified English) transcribes it, and the test checks what would be
+pasted. The two write the same speech with different punctuation, so both are checked. It also checks that 22 lines of
+ordinary speech that only sound like cues paste unchanged.
+
 ## Command line
 
 ```sh
@@ -115,7 +153,7 @@ cargo run --release --bin sawt -- eval clips.jsonl --model parakeet-ultra --mode
 
 ```sh
 make test       # unit tests
-make test-real  # runs a real model; needs parakeet-ultra downloaded
+make test-real  # runs a real model on spoken examples; needs parakeet-ultra downloaded, takes about 2 minutes
 ```
 
 Set `SAWT_HOME=<folder>` to use another data folder, which keeps tests away from your installed models. Set
@@ -123,6 +161,9 @@ Set `SAWT_HOME=<folder>` to use another data folder, which keeps tests away from
 
 `build/Sawt.app/Contents/MacOS/Sawt --transcribe-file clip.wav` runs the app's own binary on a 16 kHz mono WAV, with no
 microphone or permissions.
+
+`log show --last 10m --predicate 'subsystem == "dev.sawt.app"'` shows how long the microphone took to turn on and how
+long each dictation took from letting go to the text. Only times are logged, never what was said.
 
 `build/Sawt.app/Contents/MacOS/Sawt --water-demo` plays the water's states over whatever is on screen, with their
 sounds and haptics, for about 17 seconds, with no microphone or model. Add `plain` to see the frost.

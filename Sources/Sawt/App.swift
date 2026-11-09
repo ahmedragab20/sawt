@@ -128,7 +128,16 @@ enum SmokeTest {
         try file.read(into: buffer)
         let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData?[0], count: Int(buffer.frameLength)))
         let engine = try SpeechEngine(modelID: model.id)
-        return formattingLists(in: try engine.transcribe(samples, language: model.effectiveLanguage(saved: nil)))
+        let language = model.effectiveLanguage(saved: nil)
+        let heard = try engine.transcribe(samples, language: language)
+        // What dictation also relies on: a parked model wakes by itself, and a
+        // preview of the recording changes nothing that is heard.
+        engine.park()
+        engine.preview(samples, language: language)
+        guard try engine.transcribe(samples, language: language) == heard else {
+            throw CoreError(message: "a parked model or a preview changed what was heard")
+        }
+        return formattingLists(in: applyingEdits(in: heard))
     }
 }
 

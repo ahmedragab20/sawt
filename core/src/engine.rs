@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::time::Instant;
 
 use transcribe_cpp::{
-    Error as RunError, Model, RunOptions, Session, TimestampKind, Transcript, VadOptions, VadSession,
+    CancelToken, Error as RunError, Model, RunOptions, Session, TimestampKind, Transcript, VadOptions, VadSession,
 };
 
 use crate::audio::SAMPLE_RATE;
@@ -14,12 +14,19 @@ use crate::{Error, Result};
 /// Context kept around speech, so soft word edges are not clipped.
 const PAD_SAMPLES: usize = SAMPLE_RATE * 150 / 1000;
 
+/// Silence this long after speech means the speaker may be done, so a preview
+/// transcribes up to it. It is longer than the padding, so the last chunk is
+/// the same one `transcribe` cuts when only more silence follows.
+const SETTLED_SAMPLES: usize = SAMPLE_RATE * 200 / 1000;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
     pub text: String,
     pub audio_seconds: f64,
     pub compute_ms: f64,
     pub chunks: usize,
+    /// How many of the chunks a [`Engine::preview`] had already transcribed.
+    pub previewed: usize,
 }
 
 /// A loaded model, ready to transcribe. Holding one keeps dictation instant.
@@ -27,6 +34,31 @@ pub struct Engine {
     entry: ModelEntry,
     session: Session,
     vad: Option<VadSession>,
+    /// What previews heard in the recording still being made.
+    previews: Vec<Heard>,
+    stop_previews: CancelToken,
+}
+
+/// What the model heard in one chunk of a recording.
+struct Heard {
+    span: Range<usize>,
+    print: u64,
+    language: Option<String>,
+    text: String,
+}
+
+impl Heard {
+    /// True if this is what the model would hear in `audio`, cut at `span`.
+    fn is(&self, span: &Range<usize>, audio: &[f32], language: &Option<String>) -> bool {
+        self.span == *span && self.language == *language && self.print == fingerprint(audio)
+    }
+}
+
+/// Tells one stretch of audio from another (FNV-1a).
+fn fingerprint(audio: &[f32]) -> u64 {
+    audio.iter().fold(0xcbf2_9ce4_8422_2325, |hash, sample| {
+        (hash ^ u64::from(sample.to_bits())).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 impl Engine {
@@ -44,7 +76,19 @@ impl Engine {
         } else {
             None
         };
-        Ok(Self { entry, session, vad })
+        Ok(Self {
+            entry,
+            session,
+            vad,
+            previews: Vec::new(),
+            stop_previews: CancelToken::new(),
+        })
+    }
+
+    /// Stops previews from another thread: cancelling it ends the one running
+    /// and skips the ones waiting, until the next `transcribe`.
+    pub fn preview_stopper(&self) -> CancelToken {
+        self.stop_previews.clone()
     }
 
     pub fn model_id(&self) -> &str {
@@ -61,15 +105,31 @@ impl Engine {
     }
 
     /// Transcribes 16 kHz mono PCM. Audio with no speech returns empty text
-    /// without reaching the model, which would otherwise invent some.
+    /// without reaching the model, which would otherwise invent some. A chunk
+    /// that a preview of this recording already transcribed isn't run again.
     pub fn transcribe(&mut self, pcm: &[f32], language: Option<&str>) -> Result<Outcome> {
         let language = self.entry.language_hint(language)?;
         let started = Instant::now();
-        let spans = self.speech_chunks(pcm)?;
+        // The recording is over, so its previews serve here and nowhere else.
+        let previews = std::mem::take(&mut self.previews);
+        self.stop_previews.reset();
+        let spans = match self.speech(pcm)? {
+            Some(speech) => planned(&speech, pcm.len()),
+            None if pcm.is_empty() => Vec::new(),
+            None => vec![0..pcm.len()],
+        };
 
         let mut parts = Vec::with_capacity(spans.len());
+        let mut previewed = 0;
         for span in &spans {
-            let text = heard_text(self.session.run(&pcm[span.clone()], &run_options(language.clone())))?;
+            let audio = &pcm[span.clone()];
+            let text = match previews.iter().find(|heard| heard.is(span, audio, &language)) {
+                Some(heard) => {
+                    previewed += 1;
+                    heard.text.clone()
+                }
+                None => heard_text(self.session.run(audio, &run_options(language.clone())))?,
+            };
             let text = text.trim();
             if !text.is_empty() {
                 parts.push(text.to_owned());
@@ -80,32 +140,86 @@ impl Engine {
             audio_seconds: pcm.len() as f64 / SAMPLE_RATE as f64,
             compute_ms: started.elapsed().as_secs_f64() * 1000.0,
             chunks: spans.len(),
+            previewed,
         })
     }
 
-    fn speech_chunks(&mut self, pcm: &[f32]) -> Result<Vec<Range<usize>>> {
-        if pcm.is_empty() {
-            return Ok(Vec::new());
-        }
-        let Some(vad) = &mut self.vad else {
-            return Ok(vec![0..pcm.len()]);
+    /// Transcribes ahead of time what is already settled in a recording still
+    /// being made, so `transcribe` has less left to do once it ends: every chunk
+    /// that later speech can't change, and the last one while the speaker is
+    /// pausing. `pcm` is the recording so far, from its start. What it hears is
+    /// used only if `transcribe` cuts the very same chunk from the same audio,
+    /// so the text is the same with or without previews.
+    pub fn preview(&mut self, pcm: &[f32], language: Option<&str>) -> Result<()> {
+        let language = self.entry.language_hint(language)?;
+        let Some(speech) = self.speech(pcm)? else {
+            return Ok(());
         };
+        let spoken_until = speech.last().map_or(0, |span| span.end);
+        let pausing = pcm.len() - spoken_until >= SETTLED_SAMPLES;
+        let spans = planned(&speech, pcm.len());
+        let settled = spans.len() - usize::from(!pausing && !spans.is_empty());
+
+        // Whatever stops the loop, the previews made so far are kept.
+        let mut heard = Vec::with_capacity(settled);
+        let mut outcome = Ok(());
+        for span in &spans[..settled] {
+            let audio = &pcm[span.clone()];
+            let known = self.previews.iter().position(|heard| heard.is(span, audio, &language));
+            if let Some(known) = known {
+                heard.push(self.previews.swap_remove(known));
+                continue;
+            }
+            if self.stop_previews.is_cancelled() {
+                break;
+            }
+            self.session.set_cancel_token(&self.stop_previews);
+            let run = self.session.run(audio, &run_options(language.clone()));
+            self.session.clear_cancel_token();
+            match run {
+                Err(RunError::Aborted { .. }) => break,
+                run => match heard_text(run) {
+                    Ok(text) => heard.push(Heard {
+                        span: span.clone(),
+                        print: fingerprint(audio),
+                        language: language.clone(),
+                        text,
+                    }),
+                    Err(error) => {
+                        outcome = Err(error);
+                        break;
+                    }
+                },
+            }
+        }
+        self.previews = heard;
+        outcome
+    }
+
+    /// Where the speech is, or `None` without the silence model.
+    fn speech(&mut self, pcm: &[f32]) -> Result<Option<Vec<Range<usize>>>> {
+        let Some(vad) = &mut self.vad else {
+            return Ok(None);
+        };
+        if pcm.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
         let options = VadOptions {
             max_speech_ms: (MAX_CHUNK_SECONDS * 1000) as i32,
             ..VadOptions::default()
         };
         let segments = vad.run(pcm, &options)?.segments;
-        let speech: Vec<Range<usize>> = segments
-            .iter()
-            .map(|segment| segment.start_sample as usize..(segment.end_sample as usize).min(pcm.len()))
-            .collect();
-        Ok(chunks::plan(
-            &speech,
-            pcm.len(),
-            MAX_CHUNK_SECONDS * SAMPLE_RATE,
-            PAD_SAMPLES,
+        Ok(Some(
+            segments
+                .iter()
+                .map(|segment| segment.start_sample as usize..(segment.end_sample as usize).min(pcm.len()))
+                .collect(),
         ))
     }
+}
+
+fn planned(speech: &[Range<usize>], total: usize) -> Vec<Range<usize>> {
+    chunks::plan(speech, total, MAX_CHUNK_SECONDS * SAMPLE_RATE, PAD_SAMPLES)
 }
 
 /// The text of a run. A model stopped by its repetition or length guard still

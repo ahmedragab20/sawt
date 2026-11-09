@@ -82,6 +82,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(action("Manage Models…", #selector(openModels), symbol: "square.stack.3d.up", key: ","))
+        let edits = action("Apply Spoken Edits", #selector(toggleEdits), symbol: "pencil.line")
+        edits.state = settings.appliesEdits ? .on : .off
+        edits.toolTip = "Acts on “no wait”, “scratch that”, and “new line”, and drops “um” and “uh”"
+        menu.addItem(edits)
         let lists = action("Format Spoken Lists", #selector(toggleLists), symbol: "list.bullet")
         lists.state = settings.formatsLists ? .on : .off
         menu.addItem(lists)
@@ -142,6 +146,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func openModels() {
         showModels()
+    }
+
+    @objc private func toggleEdits() {
+        settings.appliesEdits.toggle()
     }
 
     @objc private func toggleLists() {

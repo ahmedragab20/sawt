@@ -18,12 +18,15 @@ final class Recorder: @unchecked Sendable {
         }
     }
 
-    private static let sampleRate = 16_000.0
+    static let sampleRate = 16_000.0
 
     private let engine = AVAudioEngine()
     private let lock = NSLock()
     private var samples: [Float] = []
     private var latestLevel: Float = 0
+    private var voice = VoiceTrail()
+    /// The moment, on the audio clock, up to which the microphone's sound is in `samples`.
+    private var latestHeardUntil: TimeInterval = 0
     private var quiet = QuietSpans()
 
     /// How loud the microphone is right now, from 0 to 1.
@@ -31,6 +34,21 @@ final class Recorder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return latestLevel
+    }
+
+    /// Where the voice last was in what has been recorded, and the moment on
+    /// the audio clock up to which the microphone's sound has arrived.
+    var heard: (trail: VoiceTrail, until: TimeInterval) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (voice, latestHeardUntil)
+    }
+
+    /// Everything recorded so far, with where the voice last was in it.
+    func snapshot() -> (samples: [Float], trail: VoiceTrail) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (samples, voice)
     }
 
     func start() throws {
@@ -69,7 +87,7 @@ final class Recorder: @unchecked Sendable {
     }
 
     /// The audio clock, in seconds.
-    private static var now: TimeInterval {
+    static var now: TimeInterval {
         AVAudioTime.seconds(forHostTime: mach_absolute_time())
     }
 
@@ -114,6 +132,8 @@ final class Recorder: @unchecked Sendable {
         quiet.silence(converted, heardAt: heardAt, rate: Self.sampleRate)
         let loudness = VoiceLevel.normalized(converted)
         samples.append(contentsOf: converted)
+        voice.add(converted.count, level: loudness)
+        latestHeardUntil = heardAt + Double(buffer.frameLength) / buffer.format.sampleRate
         latestLevel = loudness
         lock.unlock()
     }

@@ -11,6 +11,12 @@ final class AppSettings {
     }
 
     /// On unless turned off in the menu.
+    var appliesEdits: Bool {
+        get { defaults.object(forKey: "appliesEdits") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "appliesEdits") }
+    }
+
+    /// On unless turned off in the menu.
     var formatsLists: Bool {
         get { defaults.object(forKey: "formatsLists") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "formatsLists") }

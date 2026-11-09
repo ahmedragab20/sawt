@@ -9,15 +9,19 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 use serde::Serialize;
+use transcribe_cpp::CancelToken;
 
 use crate::catalog::{Catalog, ModelEntry};
 use crate::engine::Engine;
 use crate::store::{Phase, Store};
-use crate::{Error, Result, lists};
+use crate::{Error, Result, edits, lists};
 
 /// Opaque handle to a loaded model.
 pub struct SawtEngine {
     engine: Engine,
+    /// The engine's own token, kept beside it so [`sawt_engine_stop_previews`]
+    /// can reach it from another thread while a call is using `engine`.
+    stop_previews: CancelToken,
 }
 
 pub type SawtProgress = extern "C" fn(phase: i32, done: u64, total: u64, context: *mut c_void) -> bool;
@@ -180,7 +184,8 @@ pub unsafe extern "C" fn sawt_engine_load(model_id: *const c_char, error: *mut *
         let catalog = Catalog::bundled();
         let mut engine = Engine::load(&catalog, &Store::open_default()?, id)?;
         engine.prewarm()?;
-        Ok(Box::into_raw(Box::new(SawtEngine { engine })))
+        let stop_previews = engine.preview_stopper();
+        Ok(Box::into_raw(Box::new(SawtEngine { engine, stop_previews })))
     })
     .unwrap_or(ptr::null_mut())
 }
@@ -200,19 +205,67 @@ pub unsafe extern "C" fn sawt_engine_transcribe(
     error: *mut *mut c_char,
 ) -> *mut c_char {
     guarded(error, || {
+        // SAFETY: guaranteed by this function's contract. Only the `engine`
+        // field is borrowed, which leaves `stop_previews` to another thread.
+        let engine = unsafe { &mut (*engine).engine };
         // SAFETY: guaranteed by this function's contract.
-        let engine = unsafe { &mut *engine };
-        let pcm = if count == 0 {
-            &[]
-        } else {
-            // SAFETY: guaranteed by this function's contract.
-            unsafe { std::slice::from_raw_parts(samples, count) }
-        };
+        let pcm = unsafe { pcm(samples, count) };
         // SAFETY: guaranteed by this function's contract.
         let language = unsafe { from_c(language) }?;
-        Ok(engine.engine.transcribe(pcm, language)?.text)
+        Ok(engine.transcribe(pcm, language)?.text)
     })
     .map_or(ptr::null_mut(), |text| to_c(&text))
+}
+
+/// Transcribes ahead of time what is settled in a recording still being made,
+/// so [`sawt_engine_transcribe`] has less left to do when it ends. `samples` is
+/// the whole recording so far. The text comes out the same with or without
+/// this call, and a failure here only means the work is done at the end.
+///
+/// # Safety
+/// As for [`sawt_engine_transcribe`], from the same thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_engine_preview(
+    engine: *mut SawtEngine,
+    samples: *const f32,
+    count: usize,
+    language: *const c_char,
+) {
+    let _ = guarded(ptr::null_mut(), || {
+        // SAFETY: guaranteed by this function's contract. Only the `engine`
+        // field is borrowed, which leaves `stop_previews` to another thread.
+        let engine = unsafe { &mut (*engine).engine };
+        // SAFETY: guaranteed by this function's contract.
+        let pcm = unsafe { pcm(samples, count) };
+        // SAFETY: guaranteed by this function's contract.
+        let language = unsafe { from_c(language) }?;
+        engine.preview(pcm, language)
+    });
+}
+
+/// Ends the preview that is running and skips the ones still waiting, until
+/// the next [`sawt_engine_transcribe`]. Call it when a preview no longer covers
+/// what was said, so the transcription doesn't wait behind it. Unlike the other
+/// engine calls, this one may come from any thread while another is running.
+///
+/// # Safety
+/// `engine` must come from [`sawt_engine_load`] and not be freed during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_engine_stop_previews(engine: *const SawtEngine) {
+    // SAFETY: guaranteed by this function's contract. Only the `stop_previews`
+    // field is read, and the calls that use the engine borrow only the other.
+    unsafe { (*engine).stop_previews.cancel() };
+}
+
+/// # Safety
+/// `samples` must point to `count` floats that outlive `'a`, unless `count` is 0.
+unsafe fn pcm<'a>(samples: *const f32, count: usize) -> &'a [f32] {
+    if count == 0 {
+        &[]
+    } else {
+        // SAFETY: guaranteed by this function's contract.
+        unsafe { std::slice::from_raw_parts(samples, count) }
+    }
 }
 
 /// Turns a dictated list into list text. Other text comes back unchanged.
@@ -225,6 +278,21 @@ pub unsafe extern "C" fn sawt_format_lists(text: *const c_char, error: *mut *mut
         // SAFETY: guaranteed by this function's contract.
         let text = unsafe { from_c(text) }?.unwrap_or_default();
         Ok(lists::format(text))
+    })
+    .map_or(ptr::null_mut(), |text| to_c(&text))
+}
+
+/// Makes the edits spoken in English text: corrections, "scratch that", fillers,
+/// and "new line". Other text comes back unchanged.
+///
+/// # Safety
+/// `text` must be a valid string, and `error` null or a valid out-pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_apply_edits(text: *const c_char, error: *mut *mut c_char) -> *mut c_char {
+    guarded(error, || {
+        // SAFETY: guaranteed by this function's contract.
+        let text = unsafe { from_c(text) }?.unwrap_or_default();
+        Ok(edits::apply(text))
     })
     .map_or(ptr::null_mut(), |text| to_c(&text))
 }
@@ -283,6 +351,19 @@ mod tests {
         // SAFETY: returned non-null by this library.
         let value = unsafe { CStr::from_ptr(text) }.to_str().unwrap().to_owned();
         assert_eq!(value, "- حليب\n- بيض");
+        // SAFETY: returned by this library and not yet freed.
+        unsafe { sawt_string_free(text) };
+    }
+
+    #[test]
+    fn spoken_edits_cross_the_c_boundary_intact() {
+        let spoken = CString::new("Meet at 3 pm. No wait. 4 pm. New line. Thanks").unwrap();
+        // SAFETY: `spoken` is a valid string and the error slot may be null.
+        let text = unsafe { sawt_apply_edits(spoken.as_ptr(), ptr::null_mut()) };
+        assert!(!text.is_null());
+        // SAFETY: returned non-null by this library.
+        let value = unsafe { CStr::from_ptr(text) }.to_str().unwrap().to_owned();
+        assert_eq!(value, "Meet at 4 pm.\nThanks");
         // SAFETY: returned by this library and not yet freed.
         unsafe { sawt_string_free(text) };
     }

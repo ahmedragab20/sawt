@@ -32,7 +32,21 @@ SawtEngine *sawt_engine_load(const char *model_id, char **error);
 // Samples are 16 kHz mono floats. `language` may be NULL. The text is empty when
 // the audio holds no speech. Use one engine from one thread at a time.
 char *sawt_engine_transcribe(SawtEngine *engine, const float *samples, size_t count, const char *language, char **error);
+
+// Transcribes ahead of time what is settled in a recording still being made, so
+// sawt_engine_transcribe has less left to do when it ends. `samples` is the whole
+// recording so far. The text comes out the same with or without this call. Same
+// thread as sawt_engine_transcribe.
+void sawt_engine_preview(SawtEngine *engine, const float *samples, size_t count, const char *language);
+
+// Ends the preview that is running and skips the ones waiting, until the next
+// sawt_engine_transcribe. The one engine call that may come from any thread.
+void sawt_engine_stop_previews(const SawtEngine *engine);
 void sawt_engine_free(SawtEngine *engine);
+
+// Makes the edits spoken in English text: corrections ("no wait"), "scratch
+// that", fillers, and "new line". Other text comes back unchanged.
+char *sawt_apply_edits(const char *text, char **error);
 
 // Turns a dictated list into list text. Other text comes back unchanged.
 char *sawt_format_lists(const char *text, char **error);

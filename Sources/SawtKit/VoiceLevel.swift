@@ -17,6 +17,34 @@ public enum VoiceLevel {
     }
 }
 
+/// Where the voice last was in a recording, going by how loud each buffer is,
+/// so a pause can be told from speech as it happens, without running a model.
+public struct VoiceTrail: Equatable, Sendable {
+    /// A buffer no louder than this holds no voice. It sits just above the
+    /// level room noise gets, so in a loud room nothing counts as a pause.
+    public static let floor: Float = 0.1
+
+    /// All samples so far.
+    public private(set) var samples = 0
+    /// Samples up to the end of the last buffer with a voice in it.
+    public private(set) var voiced = 0
+
+    public init() {}
+
+    /// Adds a buffer of `count` samples whose `VoiceLevel` is `level`.
+    public mutating func add(_ count: Int, level: Float) {
+        samples += count
+        if level > Self.floor {
+            voiced = samples
+        }
+    }
+
+    /// Seconds of quiet at the end, at `rate` samples a second.
+    public func quiet(at rate: Double) -> TimeInterval {
+        Double(samples - voiced) / rate
+    }
+}
+
 /// Smooths a level so the water rises with the voice and falls back slowly.
 struct LevelFollower: Sendable {
     private static let rise = 0.04

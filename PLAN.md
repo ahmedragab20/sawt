@@ -3,9 +3,10 @@
 Local voice dictation. Hold a key, speak, release, and the text lands in the app you are using.
 `sawt` is a working name (Arabic for "voice").
 
-Status, 2026-11-02: phases 0 and 1 done. Phases 2, 2a, and 2b are built, and phase 2 transcribes from the app binary.
+Status, 2026-11-09: phases 0 and 1 done. Phases 2, 2a, 2b, and 2c are built, and phase 2 transcribes from the app binary.
 The hold-Option path still needs a hands-on test, because it needs microphone and Accessibility grants, and the water
-still needs judging by eye.
+still needs judging by eye. The same goes for what a hold now does around the model: transcribing ahead at each pause,
+the shorter wait after release, and parking an unused model.
 
 ## Requirements
 
@@ -81,6 +82,19 @@ Measured on this M1 Pro (16 GB, Metal, Q8), on clips from macOS `say`:
 - Whisper dropped the first word and most punctuation of the long clip's first chunk.
 - Peak footprint was 126 to 150 MB. It leaves out the mapped weights, which are file-backed and can be reclaimed.
 - A model's first run after download or reboot takes seconds longer. The app prewarms, so dictation doesn't wait.
+- While Option is held, the app transcribes ahead each time the speaker pauses, and reuses that text only for a chunk
+  cut from the very same audio, so the result is identical. With a pause before release, a 6 s clip left 3 ms of work
+  instead of 90 ms, and a 31 s clip 11 ms instead of 531 ms (Parakeet Ultra).
+- After release the recording used to run on for a fixed 200 ms. Now, after a pause of 250 ms or more, it only waits
+  for the audio the microphone had already heard. How long that is on a real microphone is logged, not yet measured.
+- A model unused for 5 minutes is freed and loads again with the next hold. In a test harness that gave back 34 MB
+  with Parakeet Unified and 52 MB with Ultra, about a quarter of the footprint, and loading again took about 65 ms.
+  Over 160 reloads the footprint levelled off. The rest belongs to the engine's Metal state, which stays.
+- Long speech is cut at the longest pause in the back half of a 25 s chunk. Cutting at the last pause before the limit
+  ended a sentence early: "on your own voice. and switch between them".
+- A chunk's length barely moves the footprint: 7 MB more after a 23 s chunk than after a 6 s one. So chunks stay long.
+- Word timings were tried as a second sign of a pause and dropped: in 24 of 24 clips with a pause and no other cue,
+  both Parakeet models already wrote a mark at the pause.
 
 Known limits:
 
@@ -117,6 +131,7 @@ the spike in phase 6.
 | 2 | macOS app | Hold Option in any app, speak, text pastes. Model window downloads and switches models. | Built, hands-on test pending | |
 | 2a | Spoken lists | Spoken cues in English and Arabic paste as bullet, numbered, and to-do lists, as plain text in any app. | Built, hands-on test pending | |
 | 2b | Water look | The pill is water that moves with your voice, the Models window is a sheet of glass with a pool of water under the model in use, and interrupted downloads offer Resume and Discard. | Built, judging by eye pending | |
+| 2c | Spoken edits | English corrections ("no wait", "sorry, I mean", "scratch that"), fillers, stammers, and "new line" paste as meant, and speech that only sounds like a cue pastes unchanged, proven on Parakeet Ultra and Unified transcripts of three macOS voices. | Built, real-audio tests pass, hands-on test pending | |
 | 3 | Accuracy and learning | Recorded corpus of your voice, models ranked, default chosen, vocabulary added. Corrections become rules. Opt-in voice dataset works. | Not started | 2 days, plus 20 min recording |
 | 4 | Linux | Core tests pass in a Linux container, shell works on a real desktop. | Not started | 2 to 3 days |
 | 5 | Windows | Shell works on a real Windows PC. | Not started | 2 to 3 days |

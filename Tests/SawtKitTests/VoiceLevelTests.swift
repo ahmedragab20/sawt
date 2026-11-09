@@ -36,6 +36,41 @@ import Testing
     }
 }
 
+@Suite struct VoiceTrailTests {
+    @Test func quietGrowsAfterTheVoiceStops() {
+        var trail = VoiceTrail()
+        trail.add(1600, level: 0.6)
+        #expect(trail.quiet(at: 16000) == 0)
+        trail.add(1600, level: 0)
+        trail.add(1600, level: 0.05)
+        #expect(trail.quiet(at: 16000) == 0.2)
+        #expect(trail.voiced == 1600)
+        #expect(trail.samples == 4800)
+    }
+
+    @Test func aVoiceEndsTheQuiet() {
+        var trail = VoiceTrail()
+        trail.add(1600, level: 0)
+        trail.add(1600, level: 0.3)
+        #expect(trail.quiet(at: 16000) == 0)
+        #expect(trail.voiced == 3200)
+    }
+
+    @Test func aRecordingWithNoVoiceIsAllQuiet() {
+        var trail = VoiceTrail()
+        #expect(trail.quiet(at: 16000) == 0)
+        trail.add(8000, level: 0)
+        #expect(trail.quiet(at: 16000) == 0.5)
+        #expect(trail.voiced == 0)
+    }
+
+    @Test func roomNoiseAtTheFloorIsNotAVoice() {
+        var trail = VoiceTrail()
+        trail.add(1600, level: VoiceTrail.floor)
+        #expect(trail.voiced == 0)
+    }
+}
+
 @Suite struct LevelFollowerTests {
     @Test func risesFasterThanItFalls() {
         var rising = LevelFollower()

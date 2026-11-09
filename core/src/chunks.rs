@@ -10,17 +10,35 @@ use std::ops::Range;
 /// Long enough for a full sentence, under the 30 s window of the models here.
 pub const MAX_CHUNK_SECONDS: usize = 25;
 
-/// Merges speech spans into as few chunks as possible, each at most `max_len`
-/// samples long unless a single span is longer. `pad` samples of context are
-/// kept around each chunk, within `0..total` and stopping halfway to the next
-/// chunk: audio in two chunks would be transcribed twice.
+/// Merges speech spans into chunks, each at most `max_len` samples long unless
+/// a single span is longer. Speech that fits in one chunk stays whole. Longer
+/// speech is cut at the longest pause in the back half of the chunk, because
+/// that is the likeliest end of a sentence: a cut inside one makes the model
+/// end it early, as in "on your own voice. and switch between them". `pad`
+/// samples of context are kept around each chunk, within `0..total` and
+/// stopping halfway to the next chunk: audio in two chunks would be transcribed
+/// twice.
 pub fn plan(speech: &[Range<usize>], total: usize, max_len: usize, pad: usize) -> Vec<Range<usize>> {
+    let spans: Vec<&Range<usize>> = speech.iter().filter(|span| span.start < span.end).collect();
     let mut chunks: Vec<Range<usize>> = Vec::new();
-    for span in speech.iter().filter(|span| span.start < span.end) {
-        match chunks.last_mut() {
-            Some(chunk) if span.end - chunk.start <= max_len => chunk.end = span.end,
-            _ => chunks.push(span.clone()),
-        }
+    let mut rest = spans.as_slice();
+    while let Some(first) = rest.first() {
+        let fitting = rest
+            .iter()
+            .take_while(|span| span.end - first.start <= max_len)
+            .count()
+            .max(1);
+        let taken = if fitting == rest.len() {
+            fitting
+        } else {
+            // Ties go to the later pause, which keeps more in the chunk.
+            (1..=fitting)
+                .filter(|&count| rest[count - 1].end - first.start >= max_len / 2)
+                .max_by_key(|&count| (rest[count].start - rest[count - 1].end, count))
+                .unwrap_or(fitting)
+        };
+        chunks.push(first.start..rest[taken - 1].end);
+        rest = &rest[taken..];
     }
     let midpoints: Vec<usize> = chunks
         .windows(2)
@@ -50,8 +68,26 @@ mod tests {
     }
 
     #[test]
-    fn cuts_at_the_pause_before_the_limit() {
-        assert_eq!(plan(&[0..50, 60..90, 95..120], 200, 100, 0), vec![0..90, 95..120]);
+    fn cuts_at_the_longest_pause_in_the_back_half() {
+        assert_eq!(plan(&[0..50, 60..90, 95..120], 200, 100, 0), vec![0..50, 60..120]);
+    }
+
+    #[test]
+    fn equal_pauses_cut_at_the_later_one() {
+        assert_eq!(plan(&[0..60, 65..90, 95..120], 200, 100, 0), vec![0..90, 95..120]);
+    }
+
+    #[test]
+    fn a_pause_in_the_front_half_is_too_early_to_cut_at() {
+        assert_eq!(plan(&[0..20, 60..90, 95..120], 200, 100, 0), vec![0..90, 95..120]);
+    }
+
+    #[test]
+    fn long_speech_is_cut_again_and_again() {
+        assert_eq!(
+            plan(&[0..60, 70..95, 100..160, 180..230, 235..260], 300, 100, 0),
+            vec![0..60, 70..160, 180..260]
+        );
     }
 
     #[test]

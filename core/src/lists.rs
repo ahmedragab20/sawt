@@ -122,7 +122,12 @@ const ITEM_ENDS: &[char] = &['.', ':', ',', ';', '،', '؛'];
 const LEAD_ENDS: &[char] = &[',', ';', '،', '؛'];
 
 /// Returns `text` as a list if it was dictated as one, and unchanged if not.
+/// Each line is its own, so a list said after "new paragraph" still forms.
 pub fn format(text: &str) -> String {
+    text.split('\n').map(format_line).collect::<Vec<_>>().join("\n")
+}
+
+fn format_line(text: &str) -> String {
     let words = words(text);
     let list = headed(&words).or_else(|| marked(&words));
     list.map_or_else(|| text.to_owned(), |list| list.render())
@@ -157,7 +162,7 @@ impl List<'_> {
 
 /// Splits on whitespace. A mark standing alone joins the word before it, because
 /// Arabic models can write "حليب ، بيض".
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         match words.last_mut() {
@@ -169,7 +174,7 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// What a word says, whatever its case, punctuation, or Arabic spelling.
-fn key(word: &str) -> String {
+pub(crate) fn key(word: &str) -> String {
     word.chars()
         // Arabic vowel marks count as alphabetic, so they need naming.
         .filter(|c| c.is_alphanumeric() && !('\u{064B}'..='\u{065F}').contains(c))
@@ -183,7 +188,7 @@ fn key(word: &str) -> String {
         .collect()
 }
 
-fn is_one_of(word: &str, words: &[&str]) -> bool {
+pub(crate) fn is_one_of(word: &str, words: &[&str]) -> bool {
     let word = key(word);
     words.iter().any(|candidate| key(candidate) == word)
 }
@@ -491,6 +496,14 @@ mod tests {
                 "1. بيض\n2. حليب\n3. خبز",
             ),
         ]);
+    }
+
+    #[test]
+    fn each_line_is_formatted_on_its_own() {
+        assert_each(&[(
+            "Hi Sam,\n\nShopping list, milk, bread.\nThanks.",
+            "Hi Sam,\n\n- Milk\n- Bread\nThanks.",
+        )]);
     }
 
     #[test]
