@@ -113,8 +113,9 @@ Known limits:
 
 1. **Corrections.** Fix a pasted word in the field itself, and sawt compares the field with what it pasted at the next
    dictation or app switch, then counts the fix; seen twice, it becomes a rule (phase 3a). A History window would also
-   cover apps that share no text. Works with every model, takes effect on the next dictation, and stores no audio. Real-word mistakes
-   ("Hanks" for "Hex") can't be fixed by blind replacement, so those rules need context or a model that takes hints.
+   cover apps that share no text. Works with every model, takes effect on the next dictation, and stores no audio.
+   Real-word mistakes ("Hanks" for "Hex") can't be fixed by blind replacement, so those rules apply only in the app
+   they were learned in, or when their term is on screen.
 2. **Your voice dataset.** Off by default. When on, sawt keeps audio with its corrected text in a local folder you can
    delete at any time. `sawt eval` uses it to re-rank models on how you actually speak.
 3. **Personal fine-tune.** Train on that dataset, convert to GGUF, and load it as a new catalog entry. Adopt it only if it
