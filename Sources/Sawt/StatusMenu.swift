@@ -89,6 +89,23 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let lists = action("Format Spoken Lists", #selector(toggleLists), symbol: "list.bullet")
         lists.state = settings.formatsLists ? .on : .off
         menu.addItem(lists)
+        let context = action("Use Screen Context", #selector(toggleScreenContext), symbol: "text.viewfinder")
+        context.state = settings.usesScreenContext ? .on : .off
+        context.toolTip =
+            "Reads the text field you're dictating into, so names on screen come out right. Nothing is saved"
+        menu.addItem(context)
+        let screenText = action("Read Screen Text", #selector(toggleScreenText), symbol: "macwindow")
+        screenText.state = settings.readsScreenText ? .on : .off
+        screenText.toolTip =
+            "When an app shares no text, reads its window with on-device text recognition. Needs Screen Recording"
+        menu.addItem(screenText)
+        let learning = action("Learn From Corrections", #selector(toggleLearning), symbol: "graduationcap")
+        learning.state = settings.learnsCorrections ? .on : .off
+        learning.toolTip = "Fix a word sawt misheard, and once it has seen the same fix twice, it writes it your way"
+        menu.addItem(learning)
+        if let learned = learnedWords() {
+            menu.addItem(learned)
+        }
         let feel = action("Haptic Feedback", #selector(toggleHaptics), symbol: "hand.tap")
         feel.state = settings.playsHaptics ? .on : .off
         feel.toolTip = "Taps on the trackpad as dictation starts, finishes, or fails"
@@ -102,6 +119,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         if !AXIsProcessTrusted() {
             menu.addItem(action("Allow Accessibility…", #selector(openAccessibilitySettings), symbol: "accessibility"))
+        }
+        if settings.usesScreenContext, settings.readsScreenText, !ScreenReader.canCaptureScreen {
+            let symbol = "rectangle.dashed"
+            menu.addItem(action("Allow Screen Recording…", #selector(openScreenRecordingSettings), symbol: symbol))
         }
         menu.addItem(.separator())
         menu.addItem(action("About sawt", #selector(showAbout), symbol: "info.circle"))
@@ -131,6 +152,41 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return item
     }
 
+    /// The words learned so far, each one forgotten when chosen; nil if they
+    /// can't be read.
+    private func learnedWords() -> NSMenuItem? {
+        guard let rules = try? LearnedRules.all() else { return nil }
+        let submenu = NSMenu()
+        if rules.isEmpty {
+            submenu.addItem(NSMenuItem(title: "None yet", action: nil, keyEquivalent: ""))
+        }
+        for rule in rules {
+            let title = "\(rule.heard) → \(rule.meant)"
+            let entry = NSMenuItem(title: title, action: #selector(forgetRule(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = [rule.heard, rule.meant]
+            entry.toolTip = "Choose to forget it"
+            // Seen once is not yet applied, so it reads as secondary.
+            if !rule.active {
+                let text = NSMutableAttributedString(string: title, attributes: [
+                    .font: NSFont.menuFont(ofSize: 0),
+                    .foregroundColor: NSColor.secondaryLabelColor,
+                ])
+                text.append(NSAttributedString(string: "  (seen once)", attributes: [
+                    .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
+                    .foregroundColor: NSColor.tertiaryLabelColor,
+                ]))
+                entry.attributedTitle = text
+            }
+            submenu.addItem(entry)
+        }
+        let item = NSMenuItem(title: "Learned Words", action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "book", accessibilityDescription: nil)
+        item.toolTip = "Words learned from your fixes. Only these pairs are saved"
+        item.submenu = submenu
+        return item
+    }
+
     private func action(_ title: String, _ selector: Selector, symbol: String, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: selector, keyEquivalent: key)
         item.target = self
@@ -154,6 +210,25 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func toggleLists() {
         settings.formatsLists.toggle()
+    }
+
+    @objc private func toggleScreenContext() {
+        settings.usesScreenContext.toggle()
+    }
+
+    /// Turning it on asks for Screen Recording, which it can't work without.
+    @objc private func toggleScreenText() {
+        settings.readsScreenText.toggle()
+        if settings.readsScreenText { ScreenReader.requestCapture() }
+    }
+
+    @objc private func toggleLearning() {
+        settings.learnsCorrections.toggle()
+    }
+
+    @objc private func forgetRule(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
+        try? LearnedRules.remove(heard: pair[0], meant: pair[1])
     }
 
     /// Turning it on plays the click that starts a dictation, so it's felt right away.
@@ -196,6 +271,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         openPrivacyPane("Privacy_Accessibility")
     }
 
+    @objc private func openScreenRecordingSettings() {
+        openPrivacyPane("Privacy_ScreenCapture")
+    }
+
     private func openPrivacyPane(_ pane: String) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
             NSWorkspace.shared.open(url)
@@ -204,5 +283,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+}
+
+extension StatusMenu: NSMenuItemValidation {
+    /// Screen text is read only as part of screen context.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(toggleScreenText) || settings.usesScreenContext
     }
 }

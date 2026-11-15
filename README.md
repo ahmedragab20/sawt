@@ -99,6 +99,25 @@ comes out numbered. Turn off **Format Spoken Lists** in the menu if that gets in
 Lists are pasted as plain text, so they work in any app. Apps that read Markdown show them as real lists; others show
 the characters as written.
 
+## Screen context and learning
+
+sawt reads the text field you're dictating into, so names on screen come out right. With `useState` or `PLAN.md` in
+the field, "use state" and "plan dot md" paste as `useState` and `PLAN.md`. A word is only ever swapped for a term
+that is on screen. This works with every model, after it has run; Whisper and Qwen3-ASR also get the terms before
+they transcribe. Turn off **Use Screen Context** in the menu to stop it.
+
+Terminals and some other apps share no text. **Read Screen Text** reads their window with on-device text recognition
+instead, only when the app shares none. It is off until you turn it on, and needs Screen Recording, which macOS asks
+for then.
+
+When you fix a word sawt got wrong, such as "salt" to "sawt", **Learn From Corrections** notices the next time you
+dictate or switch apps. After the same fix twice, sawt writes it your way. A fix to a real word, such as "salt", only
+applies in the app you made it in, or when its term is on screen. **Learned Words** lists what it has learned; choose
+one to forget it.
+
+Nothing read from the screen is stored. The only thing kept is the learned word pairs, in
+`~/Library/Application Support/sawt/rules.json`.
+
 ## Spoken edits
 
 Correct yourself out loud and sawt pastes only what you meant. These cues work in English.

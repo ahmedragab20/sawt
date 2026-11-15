@@ -15,6 +15,8 @@ final class Dictation {
         case failed(String)
     }
 
+    /// How much longer the final transcription waits for the screen to be read.
+    private static let screenWait: TimeInterval = 0.3
     /// A pause this long while the key is held starts a preview. The engine
     /// calls less than this a pause, so the two agree that one has begun.
     private static let previewPause: TimeInterval = 0.3
@@ -34,13 +36,18 @@ final class Dictation {
     private let hud: StatusHUD
     private let cues: CuePlayer
     private let settings: AppSettings
+    private let corrections: CorrectionWatch
     /// Everything that touches the engine runs here, one job at a time.
     private let worker = DispatchQueue(label: "sawt.engine", qos: .userInitiated)
     private var engine: SpeechEngine?
     /// Open while the key is held.
     private var recorder: Recorder?
+    /// Where the latest hold's text lands.
+    private var landing: Landing?
     /// Released, but still capturing the release tail.
-    private var tail: (recorder: Recorder, engine: SpeechEngine, end: DispatchWorkItem, released: TimeInterval)?
+    private var tail: (
+        recorder: Recorder, engine: SpeechEngine, landing: Landing, end: DispatchWorkItem, released: TimeInterval
+    )?
     private var pendingTranscriptions = 0
     private var loadGeneration = 0
     /// Checks the hold for pauses while the key is down.
@@ -67,6 +74,7 @@ final class Dictation {
         self.hud = hud
         self.cues = cues
         self.settings = settings
+        corrections = CorrectionWatch(settings: settings)
         cues.onSound = { [weak self] seconds in
             self?.leaveOut(seconds)
         }
@@ -120,6 +128,8 @@ final class Dictation {
     }
 
     private func begin() {
+        // Starting another dictation means the last one's text is done with.
+        corrections.check()
         guard recorder == nil else { return }
         // This hold needs the microphone, so the last one's tail ends now.
         endTail()
@@ -147,10 +157,35 @@ final class Dictation {
         // A parked model loads again while the key is held.
         parking?.cancel()
         worker.async { try? engine.wake() }
+        readSurroundings(for: engine)
         previewedVoice = 0
         pauseWatch = Timer.scheduledTimer(withTimeInterval: Self.pauseCheck, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.previewAtPause() }
         }
+    }
+
+    /// Starts finding out where this hold's text lands, and gives the engine
+    /// the terms it should expect there once that is known.
+    private func readSurroundings(for engine: SpeechEngine) {
+        let landing = Landing(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        self.landing = landing
+        guard settings.usesScreenContext else {
+            // Learned rules still go by app.
+            arrived(landing.appOnly, for: landing, engine: engine)
+            return
+        }
+        let allowOCR = settings.readsScreenText
+        Task { [weak self] in
+            let snapshot = await ScreenReader.snapshot(allowOCR: allowOCR)
+            self?.arrived(Surroundings(screen: snapshot.text, app: snapshot.app), for: landing, engine: engine)
+        }
+    }
+
+    private func arrived(_ around: Surroundings, for landing: Landing, engine: SpeechEngine) {
+        landing.fill(around)
+        // A later hold has its own; this one's would only drop its previews.
+        guard self.landing === landing else { return }
+        worker.async { engine.setVocabulary(contextTerms(around)) }
     }
 
     /// Hands the recording so far to the engine once the speaker pauses, so
@@ -207,7 +242,7 @@ final class Dictation {
             }
         }
         let released = Recorder.now
-        tail = (recorder, engine, end, released)
+        tail = (recorder, engine, landing ?? .known(Surroundings()), end, released)
         follow(ReleaseTail(trail: trail, rate: Recorder.sampleRate, releasedAt: released), of: recorder, to: end)
     }
 
@@ -230,18 +265,26 @@ final class Dictation {
         guard let tail else { return }
         self.tail = nil
         tail.end.cancel()
-        transcribe(tail.recorder.stop(), with: tail.engine, releasedAt: tail.released)
+        transcribe(tail.recorder.stop(), with: tail.engine, landing: tail.landing, releasedAt: tail.released)
     }
 
-    private func transcribe(_ samples: [Float], with engine: SpeechEngine, releasedAt released: TimeInterval) {
+    private func transcribe(
+        _ samples: [Float], with engine: SpeechEngine, landing: Landing, releasedAt released: TimeInterval
+    ) {
         let language = settings.language(for: engine.modelID)
         let appliesEdits = settings.appliesEdits
         let formatsLists = settings.formatsLists
+        let screenWait = Self.screenWait
         worker.async { [self] in
+            let around = landing.surroundings(waitingAtMost: screenWait)
+            // The terms set when the screen was read change nothing set again;
+            // if it was read too late, or not at all, this hold gets its own here.
+            engine.setVocabulary(contextTerms(around))
             let result = Result {
                 var text = try engine.transcribe(samples, language: language)
                 // Edits first, so a list item taken back with "no wait" never becomes a line.
                 if appliesEdits { text = applyingEdits(in: text) }
+                text = fittingContext(in: text, around)
                 return formatsLists ? formattingLists(in: text) : text
             }
             DispatchQueue.main.async {
@@ -266,7 +309,7 @@ final class Dictation {
                 cues.play(.notice)
             }
         case let .success(text):
-            Paster.paste(text)
+            corrections.paste(text)
             // Takes the bead away, not an earlier take's error.
             if !isBusy {
                 hud.stopListening(transcribing: false)
@@ -318,5 +361,38 @@ final class Dictation {
         }
         parking = park
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleLimit, execute: park)
+    }
+}
+
+/// Where one hold's text lands. It starts with only the app, and gains the
+/// text on screen once that has been read.
+private final class Landing: @unchecked Sendable {
+    let appOnly: Surroundings
+    private var around: Surroundings
+    private let lock = NSLock()
+    private let read = DispatchSemaphore(value: 0)
+
+    init(app: String?) {
+        appOnly = Surroundings(app: app)
+        around = appOnly
+    }
+
+    /// One with nothing left to read.
+    static func known(_ around: Surroundings) -> Landing {
+        let landing = Landing(app: around.app)
+        landing.fill(around)
+        return landing
+    }
+
+    func fill(_ around: Surroundings) {
+        lock.withLock { self.around = around }
+        read.signal()
+    }
+
+    /// What is known, after waiting up to `limit` for the screen if it hasn't
+    /// been read yet. Blocks; call once, off the main thread.
+    func surroundings(waitingAtMost limit: TimeInterval) -> Surroundings {
+        _ = read.wait(timeout: .now() + limit)
+        return lock.withLock { around }
     }
 }
