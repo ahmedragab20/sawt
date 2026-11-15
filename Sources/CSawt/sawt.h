@@ -44,11 +44,39 @@ void sawt_engine_preview(SawtEngine *engine, const float *samples, size_t count,
 void sawt_engine_stop_previews(const SawtEngine *engine);
 void sawt_engine_free(SawtEngine *engine);
 
+// Tells a model that takes a vocabulary (Whisper, Qwen3-ASR) which terms to
+// expect: a JSON array of strings, most useful first, or NULL for none. Other
+// models ignore it. Same thread as sawt_engine_transcribe.
+void sawt_engine_set_vocabulary(SawtEngine *engine, const char *terms_json);
+
 // Makes the edits spoken in English text: corrections ("no wait"), "scratch
 // that", fillers, and "new line". Other text comes back unchanged.
 char *sawt_apply_edits(const char *text, char **error);
 
 // Turns a dictated list into list text. Other text comes back unchanged.
 char *sawt_format_lists(const char *text, char **error);
+
+// Where a dictation lands, as JSON: {"screen": "text around it", "app": "bundle
+// id"}, both optional. NULL means nothing is known.
+//
+// Terms a model should expect there, as a JSON array: what learned rules mean,
+// then the terms on screen.
+char *sawt_context_terms(const char *context_json, char **error);
+
+// Applies learned rules, then puts terms on screen in place of words that
+// sound like them. Other text comes back unchanged.
+char *sawt_fit_context(const char *text, const char *context_json, char **error);
+
+// The fixes between pasted text and what the field holds now that look like a
+// mishearing put right, as a JSON array of {heard, meant}.
+char *sawt_corrections(const char *pasted, const char *edited, char **error);
+
+// Counts one more sighting of a fix. `app` may be NULL. `real_word` says the
+// heard word is a real word, which limits where the rule applies.
+bool sawt_rule_record(const char *heard, const char *meant, const char *app, bool real_word, char **error);
+
+// The learned rules: a JSON array of {heard, meant, seen, app, real_word, active}.
+char *sawt_rules_json(char **error);
+bool sawt_rule_remove(const char *heard, const char *meant, char **error);
 
 #endif

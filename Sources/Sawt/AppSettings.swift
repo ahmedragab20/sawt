@@ -34,6 +34,26 @@ final class AppSettings {
         set { defaults.set(newValue, forKey: "playsSounds") }
     }
 
+    /// Reads the focused text field through Accessibility to fit the text to
+    /// it. On unless turned off in the menu.
+    var usesScreenContext: Bool {
+        get { defaults.object(forKey: "usesScreenContext") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "usesScreenContext") }
+    }
+
+    /// Reads the focused window's text from a capture (needs Screen Recording)
+    /// when Accessibility gives none. Off unless turned on in the menu.
+    var readsScreenText: Bool {
+        get { defaults.object(forKey: "readsScreenText") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "readsScreenText") }
+    }
+
+    /// Learns from fixes made to pasted text. On unless turned off in the menu.
+    var learnsCorrections: Bool {
+        get { defaults.object(forKey: "learnsCorrections") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "learnsCorrections") }
+    }
+
     /// Each model remembers its own language.
     func savedLanguage(for model: String) -> String? {
         defaults.string(forKey: "language.\(model)")

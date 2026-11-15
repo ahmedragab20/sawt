@@ -8,13 +8,14 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use transcribe_cpp::CancelToken;
 
 use crate::catalog::{Catalog, ModelEntry};
 use crate::engine::Engine;
 use crate::store::{Phase, Store};
-use crate::{Error, Result, edits, lists};
+use crate::learn::{self, Rule, Rules};
+use crate::{Error, Result, context, edits, lists};
 
 /// Opaque handle to a loaded model.
 pub struct SawtEngine {
@@ -295,6 +296,202 @@ pub unsafe extern "C" fn sawt_apply_edits(text: *const c_char, error: *mut *mut 
         Ok(edits::apply(text))
     })
     .map_or(ptr::null_mut(), |text| to_c(&text))
+}
+
+/// Tells a model that takes a vocabulary (Whisper, Qwen3-ASR) which terms to
+/// expect: a JSON array of strings, most useful first, or null for none. Other
+/// models ignore it. Same thread as [`sawt_engine_transcribe`].
+///
+/// # Safety
+/// `engine` must come from [`sawt_engine_load`], `terms_json` null or a valid string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_engine_set_vocabulary(engine: *mut SawtEngine, terms_json: *const c_char) {
+    let _ = guarded(ptr::null_mut(), || {
+        // SAFETY: guaranteed by this function's contract. Only the `engine`
+        // field is borrowed, which leaves `stop_previews` to another thread.
+        let engine = unsafe { &mut (*engine).engine };
+        // SAFETY: guaranteed by this function's contract.
+        let terms = match unsafe { from_c(terms_json) }? {
+            Some(json) => serde_json::from_str(json).map_err(|error| Error::Manifest(error.to_string()))?,
+            None => Vec::new(),
+        };
+        engine.set_vocabulary(terms);
+        Ok(())
+    });
+}
+
+/// Where a dictation lands: the text on screen around it, and the app.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Surroundings {
+    screen: String,
+    app: Option<String>,
+}
+
+/// # Safety
+/// `json` must be null or a valid string.
+unsafe fn surroundings(json: *const c_char) -> Result<Surroundings> {
+    // SAFETY: guaranteed by this function's contract.
+    match unsafe { from_c(json) }? {
+        Some(json) => serde_json::from_str(json).map_err(|error| Error::Manifest(error.to_string())),
+        None => Ok(Surroundings::default()),
+    }
+}
+
+/// Learned rules, or none if the file can't be read: a broken rules file must
+/// not stop dictation.
+fn learned() -> Option<Rules> {
+    Rules::open_default().ok()
+}
+
+/// Terms a model should expect where a dictation lands, as a JSON array: what
+/// learned rules mean, then the terms on screen. `context_json` is
+/// `{"screen": "...", "app": "bundle id"}`, both optional, or null.
+///
+/// # Safety
+/// `context_json` must be null or a valid string, `error` null or a valid out-pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_context_terms(context_json: *const c_char, error: *mut *mut c_char) -> *mut c_char {
+    guarded(error, || {
+        // SAFETY: guaranteed by this function's contract.
+        let around = unsafe { surroundings(context_json) }?;
+        let mut terms = learned().map(|rules| rules.vocabulary()).unwrap_or_default();
+        for term in context::terms(&around.screen) {
+            if !terms.contains(&term) {
+                terms.push(term);
+            }
+        }
+        Ok(serde_json::to_string(&terms).expect("terms serialize"))
+    })
+    .map_or(ptr::null_mut(), |json| to_c(&json))
+}
+
+/// Fits a transcript to where it lands: applies learned rules, then puts terms
+/// on screen in place of words that sound like them. `context_json` is as for
+/// [`sawt_context_terms`].
+///
+/// # Safety
+/// `text` must be a valid string, `context_json` null or a valid string, and
+/// `error` null or a valid out-pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_fit_context(
+    text: *const c_char,
+    context_json: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    guarded(error, || {
+        // SAFETY: guaranteed by this function's contract.
+        let text = unsafe { from_c(text) }?.unwrap_or_default();
+        // SAFETY: guaranteed by this function's contract.
+        let around = unsafe { surroundings(context_json) }?;
+        let terms = context::terms(&around.screen);
+        let text = match learned() {
+            Some(rules) => rules.apply(text, around.app.as_deref(), &terms),
+            None => text.to_owned(),
+        };
+        Ok(context::fit(&text, &terms, &around.screen))
+    })
+    .map_or(ptr::null_mut(), |text| to_c(&text))
+}
+
+#[derive(Serialize)]
+struct Fix<'a> {
+    heard: &'a str,
+    meant: &'a str,
+}
+
+/// The fixes between what was pasted and what the field holds now that look
+/// like a mishearing put right, as a JSON array of `{heard, meant}`.
+///
+/// # Safety
+/// `pasted` and `edited` must be valid strings, `error` null or a valid out-pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_corrections(
+    pasted: *const c_char,
+    edited: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    guarded(error, || {
+        // SAFETY: guaranteed by this function's contract.
+        let pasted = unsafe { from_c(pasted) }?.unwrap_or_default();
+        // SAFETY: guaranteed by this function's contract.
+        let edited = unsafe { from_c(edited) }?.unwrap_or_default();
+        let fixes = learn::corrections(pasted, edited);
+        let fixes: Vec<Fix> = fixes.iter().map(|(heard, meant)| Fix { heard, meant }).collect();
+        Ok(serde_json::to_string(&fixes).expect("fixes serialize"))
+    })
+    .map_or(ptr::null_mut(), |json| to_c(&json))
+}
+
+/// Counts one more sighting of a fix. `app` may be null. `real_word` says the
+/// heard word is a real word, which limits where the rule applies.
+///
+/// # Safety
+/// `heard` and `meant` must be valid strings, `app` null or a valid string, and
+/// `error` null or a valid out-pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_rule_record(
+    heard: *const c_char,
+    meant: *const c_char,
+    app: *const c_char,
+    real_word: bool,
+    error: *mut *mut c_char,
+) -> bool {
+    guarded(error, || {
+        // SAFETY: guaranteed by this function's contract.
+        let heard = unsafe { from_c(heard) }?.unwrap_or_default();
+        // SAFETY: guaranteed by this function's contract.
+        let meant = unsafe { from_c(meant) }?.unwrap_or_default();
+        // SAFETY: guaranteed by this function's contract.
+        let app = unsafe { from_c(app) }?;
+        Rules::open_default()?.record(heard, meant, app, real_word)
+    })
+    .is_some()
+}
+
+#[derive(Serialize)]
+struct ListedRule<'a> {
+    #[serde(flatten)]
+    rule: &'a Rule,
+    active: bool,
+}
+
+/// The learned rules as a JSON array of `{heard, meant, seen, app, real_word,
+/// active}`.
+///
+/// # Safety
+/// `error` must be null or a valid out-pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_rules_json(error: *mut *mut c_char) -> *mut c_char {
+    guarded(error, || {
+        let rules = Rules::open_default()?;
+        let listed: Vec<ListedRule> = rules
+            .list()
+            .iter()
+            .map(|rule| ListedRule {
+                rule,
+                active: rule.active(),
+            })
+            .collect();
+        Ok(serde_json::to_string(&listed).expect("rules serialize"))
+    })
+    .map_or(ptr::null_mut(), |json| to_c(&json))
+}
+
+/// Forgets a learned rule.
+///
+/// # Safety
+/// `heard` and `meant` must be valid strings, `error` null or a valid out-pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_rule_remove(heard: *const c_char, meant: *const c_char, error: *mut *mut c_char) -> bool {
+    guarded(error, || {
+        // SAFETY: guaranteed by this function's contract.
+        let heard = unsafe { from_c(heard) }?.unwrap_or_default();
+        // SAFETY: guaranteed by this function's contract.
+        let meant = unsafe { from_c(meant) }?.unwrap_or_default();
+        Rules::open_default()?.remove(heard, meant)
+    })
+    .is_some()
 }
 
 /// # Safety

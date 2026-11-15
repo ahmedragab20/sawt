@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::time::Instant;
 
 use transcribe_cpp::{
-    CancelToken, Error as RunError, Model, RunOptions, Session, TimestampKind, Transcript, VadOptions, VadSession,
+    CancelToken, Error as RunError, Feature, Model, RunOptions, Session, TimestampKind, Transcript, VadOptions, VadSession,
 };
 
 use crate::audio::SAMPLE_RATE;
@@ -18,6 +18,9 @@ const PAD_SAMPLES: usize = SAMPLE_RATE * 150 / 1000;
 /// transcribes up to it. It is longer than the padding, so the last chunk is
 /// the same one `transcribe` cuts when only more silence follows.
 const SETTLED_SAMPLES: usize = SAMPLE_RATE * 200 / 1000;
+
+/// The most vocabulary terms passed to a model. More only dilutes the hint.
+pub const MAX_VOCABULARY: usize = 50;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
@@ -37,6 +40,10 @@ pub struct Engine {
     /// What previews heard in the recording still being made.
     previews: Vec<Heard>,
     stop_previews: CancelToken,
+    /// True if the model takes vocabulary terms (Whisper, Qwen3-ASR).
+    takes_vocabulary: bool,
+    /// Terms the model is told to expect; empty for models that take none.
+    vocabulary: Vec<String>,
 }
 
 /// What the model heard in one chunk of a recording.
@@ -68,7 +75,9 @@ impl Engine {
         if !store.is_installed(&entry.artifact) {
             return Err(Error::NotInstalled(id.to_owned()));
         }
-        let session = Model::load(store.path(&entry.artifact))?.session()?;
+        let model = Model::load(store.path(&entry.artifact))?;
+        let takes_vocabulary = model.supports(Feature::Vocabulary);
+        let session = model.session()?;
 
         let vad_artifact = &catalog.vad().artifact;
         let vad = if store.is_installed(vad_artifact) {
@@ -82,6 +91,8 @@ impl Engine {
             vad,
             previews: Vec::new(),
             stop_previews: CancelToken::new(),
+            takes_vocabulary,
+            vocabulary: Vec::new(),
         })
     }
 
@@ -95,12 +106,26 @@ impl Engine {
         &self.entry.id
     }
 
+    /// Tells a model that takes a vocabulary which terms to expect, most useful
+    /// first; other models ignore it. New terms drop what previews heard, since
+    /// the model could now hear the same audio differently.
+    pub fn set_vocabulary(&mut self, mut terms: Vec<String>) {
+        if !self.takes_vocabulary {
+            terms.clear();
+        }
+        terms.truncate(MAX_VOCABULARY);
+        if terms != self.vocabulary {
+            self.previews.clear();
+            self.vocabulary = terms;
+        }
+    }
+
     /// Pays first-use costs now, such as compiling GPU shaders, so the first
     /// real dictation is as fast as the rest.
     pub fn prewarm(&mut self) -> Result<()> {
         let silence = vec![0.0; SAMPLE_RATE];
         let language = self.entry.language_hint(None)?;
-        heard_text(self.session.run(&silence, &run_options(language)))?;
+        heard_text(self.session.run(&silence, &run_options(language, &[])))?;
         Ok(())
     }
 
@@ -128,7 +153,7 @@ impl Engine {
                     previewed += 1;
                     heard.text.clone()
                 }
-                None => heard_text(self.session.run(audio, &run_options(language.clone())))?,
+                None => heard_text(self.session.run(audio, &run_options(language.clone(), &self.vocabulary)))?,
             };
             let text = text.trim();
             if !text.is_empty() {
@@ -174,7 +199,7 @@ impl Engine {
                 break;
             }
             self.session.set_cancel_token(&self.stop_previews);
-            let run = self.session.run(audio, &run_options(language.clone()));
+            let run = self.session.run(audio, &run_options(language.clone(), &self.vocabulary));
             self.session.clear_cancel_token();
             match run {
                 Err(RunError::Aborted { .. }) => break,
@@ -239,10 +264,11 @@ fn heard_text(run: transcribe_cpp::Result<Transcript>) -> Result<String> {
     }
 }
 
-fn run_options(language: Option<String>) -> RunOptions {
+fn run_options(language: Option<String>, vocabulary: &[String]) -> RunOptions {
     RunOptions {
         language,
         timestamps: TimestampKind::None,
+        vocabulary: vocabulary.to_vec(),
         ..RunOptions::default()
     }
 }

@@ -30,6 +30,72 @@ func formattingLists(in text: String) -> String {
     sawt_format_lists(text, nil).map(takeString) ?? text
 }
 
+/// Where a dictation lands. See `core/src/context.rs`.
+struct Surroundings: Encodable, Sendable {
+    /// Text on screen around where it lands; empty if unknown.
+    var screen = ""
+    /// The bundle identifier of the app it lands in.
+    var app: String?
+
+    fileprivate var json: String {
+        String(decoding: (try? JSONEncoder().encode(self)) ?? Data("{}".utf8), as: UTF8.self)
+    }
+}
+
+/// Terms a model should expect where the text lands: learned ones, then those on screen.
+func contextTerms(_ around: Surroundings) -> [String] {
+    guard let json = sawt_context_terms(around.json, nil).map(takeString) else { return [] }
+    return (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
+}
+
+/// Applies learned rules, then puts terms on screen in place of words that sound like them.
+func fittingContext(in text: String, _ around: Surroundings) -> String {
+    sawt_fit_context(text, around.json, nil).map(takeString) ?? text
+}
+
+/// A fix learned from the user's corrections. See `core/src/learn.rs`.
+struct LearnedRule: Decodable, Sendable, Equatable {
+    let heard: String
+    let meant: String
+    let seen: Int
+    let app: String?
+    let realWord: Bool
+    /// Seen often enough to apply.
+    let active: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case heard, meant, seen, app, active
+        case realWord = "real_word"
+    }
+}
+
+enum LearnedRules {
+    /// Fixes between what was pasted and what the field holds now that look like a mishearing put right.
+    static func corrections(pasted: String, edited: String) -> [(heard: String, meant: String)] {
+        struct Fix: Decodable { let heard: String; let meant: String }
+        guard let json = sawt_corrections(pasted, edited, nil).map(takeString),
+              let fixes = try? JSONDecoder().decode([Fix].self, from: Data(json.utf8))
+        else { return [] }
+        return fixes.map { ($0.heard, $0.meant) }
+    }
+
+    static func record(heard: String, meant: String, app: String?, realWord: Bool) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        if !sawt_rule_record(heard, meant, app, realWord, &error) { throw coreError(error) }
+    }
+
+    static func all() throws -> [LearnedRule] {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let json = sawt_rules_json(&error) else { throw coreError(error) }
+        return try JSONDecoder().decode([LearnedRule].self, from: Data(takeString(json).utf8))
+    }
+
+    static func remove(heard: String, meant: String) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        if !sawt_rule_remove(heard, meant, &error) { throw coreError(error) }
+    }
+}
+
 enum InstallPhase: Sendable {
     case downloading
     case verifying
@@ -124,6 +190,14 @@ final class SpeechEngine: @unchecked Sendable {
         }
         guard let text else { throw coreError(error) }
         return takeString(text)
+    }
+
+    /// Terms for a model that takes a vocabulary (Whisper, Qwen3-ASR); others
+    /// ignore them. Same queue as `transcribe`.
+    func setVocabulary(_ terms: [String]) {
+        guard let handle = try? loaded() else { return }
+        let json = String(decoding: (try? JSONEncoder().encode(terms)) ?? Data("[]".utf8), as: UTF8.self)
+        sawt_engine_set_vocabulary(handle, json)
     }
 
     /// Transcribes ahead of time what is settled in a recording still being
