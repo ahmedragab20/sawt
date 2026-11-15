@@ -13,8 +13,8 @@ use transcribe_cpp::CancelToken;
 
 use crate::catalog::{Catalog, ModelEntry};
 use crate::engine::Engine;
-use crate::store::{Phase, Store};
 use crate::learn::{self, Rule, Rules};
+use crate::store::{Phase, Store};
 use crate::{Error, Result, context, edits, lists};
 
 /// Opaque handle to a loaded model.

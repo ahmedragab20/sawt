@@ -8,6 +8,9 @@ The hold-Option path still needs a hands-on test, because it needs microphone an
 still needs judging by eye. The same goes for what a hold now does around the model: transcribing ahead at each pause,
 the shorter wait after release, and parking an unused model.
 
+2026-11-15: phase 3a built. Screen context and learning from fixes pass their tests; both still need a hands-on test,
+including whether Rex and other terminals share their text with Accessibility.
+
 ## Requirements
 
 - Local-only: speech never leaves the machine.
@@ -108,8 +111,9 @@ Known limits:
 
 `transcribe.cpp` only runs models, and GGUF weights never change in use. So improvement happens in three separate layers:
 
-1. **Corrections.** Fix a transcript in History, and sawt compares it with what the model heard, then offers a rule or
-   vocabulary term. Works with every model, takes effect on the next dictation, and stores no audio. Real-word mistakes
+1. **Corrections.** Fix a pasted word in the field itself, and sawt compares the field with what it pasted at the next
+   dictation or app switch, then counts the fix; seen twice, it becomes a rule (phase 3a). A History window would also
+   cover apps that share no text. Works with every model, takes effect on the next dictation, and stores no audio. Real-word mistakes
    ("Hanks" for "Hex") can't be fixed by blind replacement, so those rules need context or a model that takes hints.
 2. **Your voice dataset.** Off by default. When on, sawt keeps audio with its corrected text in a local folder you can
    delete at any time. `sawt eval` uses it to re-rank models on how you actually speak.
@@ -132,6 +136,7 @@ the spike in phase 6.
 | 2a | Spoken lists | Spoken cues in English and Arabic paste as bullet, numbered, and to-do lists, as plain text in any app. | Built, hands-on test pending | |
 | 2b | Water look | The pill is water that moves with your voice, the Models window is a sheet of glass with a pool of water under the model in use, and interrupted downloads offer Resume and Discard. | Built, judging by eye pending | |
 | 2c | Spoken edits | English corrections ("no wait", "sorry, I mean", "scratch that"), fillers, stammers, and "new line" paste as meant, and speech that only sounds like a cue pastes unchanged, proven on Parakeet Ultra and Unified transcripts of three macOS voices. | Built, real-audio tests pass, hands-on test pending | |
+| 3a | Screen context and learned fixes | Names in the focused field (or, opt-in, the window's recognized text) replace words that sound like them, Whisper and Qwen3-ASR get them as vocabulary, and a fix made twice to pasted text becomes a rule listed in the menu. | Built, tests pass, hands-on test pending | |
 | 3 | Accuracy and learning | Recorded corpus of your voice, models ranked, default chosen, vocabulary added. Corrections become rules. Opt-in voice dataset works. | Not started | 2 days, plus 20 min recording |
 | 4 | Linux | Core tests pass in a Linux container, shell works on a real desktop. | Not started | 2 to 3 days |
 | 5 | Windows | Shell works on a real Windows PC. | Not started | 2 to 3 days |

@@ -2,7 +2,8 @@ use std::ops::Range;
 use std::time::Instant;
 
 use transcribe_cpp::{
-    CancelToken, Error as RunError, Feature, Model, RunOptions, Session, TimestampKind, Transcript, VadOptions, VadSession,
+    CancelToken, Error as RunError, Feature, Model, RunOptions, Session, TimestampKind, Transcript, VadOptions,
+    VadSession,
 };
 
 use crate::audio::SAMPLE_RATE;
@@ -153,7 +154,10 @@ impl Engine {
                     previewed += 1;
                     heard.text.clone()
                 }
-                None => heard_text(self.session.run(audio, &run_options(language.clone(), &self.vocabulary)))?,
+                None => heard_text(
+                    self.session
+                        .run(audio, &run_options(language.clone(), &self.vocabulary)),
+                )?,
             };
             let text = text.trim();
             if !text.is_empty() {
@@ -199,7 +203,9 @@ impl Engine {
                 break;
             }
             self.session.set_cancel_token(&self.stop_previews);
-            let run = self.session.run(audio, &run_options(language.clone(), &self.vocabulary));
+            let run = self
+                .session
+                .run(audio, &run_options(language.clone(), &self.vocabulary));
             self.session.clear_cancel_token();
             match run {
                 Err(RunError::Aborted { .. }) => break,

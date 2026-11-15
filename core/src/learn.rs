@@ -69,7 +69,13 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                 } else {
                     (core, first + word.find(core).unwrap_or(0))
                 };
-                out.push(Token { start: first, end: at, core_start, core_end: core_start + core.len(), core });
+                out.push(Token {
+                    start: first,
+                    end: at,
+                    core_start,
+                    core_end: core_start + core.len(),
+                    core,
+                });
             }
             _ => {}
         }
@@ -97,7 +103,11 @@ pub fn corrections(pasted: &str, edited: &str) -> Vec<(String, String)> {
     let mut lcs = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            lcs[i][j] = if a[i] == b[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+            lcs[i][j] = if a[i] == b[j] {
+                lcs[i + 1][j + 1] + 1
+            } else {
+                lcs[i + 1][j].max(lcs[i][j + 1])
+            };
         }
     }
 
@@ -181,12 +191,16 @@ impl Rules {
     /// Rules at `path`. A missing file is no rules yet.
     pub fn open(path: &Path) -> Result<Self> {
         let rules = match fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|err| Error::Manifest(format!("{}: {err}", path.display())))?,
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|err| Error::Manifest(format!("{}: {err}", path.display())))?
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(err) => return Err(err.into()),
         };
-        Ok(Self { path: path.to_owned(), rules })
+        Ok(Self {
+            path: path.to_owned(),
+            rules,
+        })
     }
 
     pub fn list(&self) -> &[Rule] {
@@ -199,7 +213,11 @@ impl Rules {
             return Ok(());
         }
         let lower = heard.to_lowercase();
-        match self.rules.iter_mut().find(|r| r.heard.to_lowercase() == lower && r.meant == meant) {
+        match self
+            .rules
+            .iter_mut()
+            .find(|r| r.heard.to_lowercase() == lower && r.meant == meant)
+        {
             Some(rule) => {
                 rule.seen = rule.seen.saturating_add(1);
                 if let Some(app) = app {
@@ -221,7 +239,8 @@ impl Rules {
     /// Forgets a rule and saves. Forgetting one that isn't there is fine.
     pub fn remove(&mut self, heard: &str, meant: &str) -> Result<()> {
         let lower = heard.to_lowercase();
-        self.rules.retain(|r| !(r.heard.to_lowercase() == lower && r.meant == meant));
+        self.rules
+            .retain(|r| !(r.heard.to_lowercase() == lower && r.meant == meant));
         self.save()
     }
 
@@ -263,7 +282,11 @@ impl Rules {
             })
             .filter_map(|r| {
                 let words: Vec<String> = tokens(&r.heard).iter().map(|t| t.core.to_lowercase()).collect();
-                (!words.is_empty()).then(|| Usable { words, meant: r.meant.clone(), seen: r.seen })
+                (!words.is_empty()).then(|| Usable {
+                    words,
+                    meant: r.meant.clone(),
+                    seen: r.seen,
+                })
             })
             .collect();
         if usable.is_empty() {
@@ -306,7 +329,7 @@ impl Rules {
     /// What the active rules mean, for models that take a vocabulary.
     pub fn vocabulary(&self) -> Vec<String> {
         let mut active: Vec<&Rule> = self.rules.iter().filter(|r| r.active()).collect();
-        active.sort_by(|x, y| y.seen.cmp(&x.seen));
+        active.sort_by_key(|rule| std::cmp::Reverse(rule.seen));
         let mut out: Vec<String> = Vec::new();
         for rule in active {
             if !out.contains(&rule.meant) {
@@ -368,7 +391,10 @@ mod tests {
 
     #[test]
     fn a_case_fix_of_one_word_is_kept() {
-        assert_eq!(corrections("push to github now", "push to GitHub now"), vec![pair("github", "GitHub")]);
+        assert_eq!(
+            corrections("push to github now", "push to GitHub now"),
+            vec![pair("github", "GitHub")]
+        );
     }
 
     #[test]
@@ -380,7 +406,11 @@ mod tests {
     #[test]
     fn an_added_sentence_is_ignored() {
         assert!(
-            corrections("Open salt.", "Open sawt. Then close every window and restart the machine.").is_empty()
+            corrections(
+                "Open salt.",
+                "Open sawt. Then close every window and restart the machine."
+            )
+            .is_empty()
         );
     }
 
@@ -443,7 +473,10 @@ mod tests {
 
         rules.record("Salt", "sawt", Some("dev.zed.Zed"), true).unwrap();
         let rule = &rules.list()[0];
-        assert_eq!((rule.seen, rule.app.as_deref(), rule.real_word), (2, Some("dev.zed.Zed"), true));
+        assert_eq!(
+            (rule.seen, rule.app.as_deref(), rule.real_word),
+            (2, Some("dev.zed.Zed"), true)
+        );
         assert_eq!(rules.list().len(), 1);
         assert_eq!(rules.vocabulary(), vec!["sawt"]);
 
@@ -488,8 +521,14 @@ mod tests {
 
     #[test]
     fn apply_replaces_whole_words_and_keeps_punctuation() {
-        let rules = rules_with(&[("salt", "sawt", 2, None, false), ("use state", "useState", 2, None, false)]);
-        assert_eq!(rules.apply("Open Salt, then (salt).\nUse   state!", None, &[]), "Open sawt, then (sawt).\nuseState!");
+        let rules = rules_with(&[
+            ("salt", "sawt", 2, None, false),
+            ("use state", "useState", 2, None, false),
+        ]);
+        assert_eq!(
+            rules.apply("Open Salt, then (salt).\nUse   state!", None, &[]),
+            "Open sawt, then (sawt).\nuseState!"
+        );
         assert_eq!(rules.apply("salty salt-water", None, &[]), "salty salt-water");
         assert_eq!(rules.apply("use, state", None, &[]), "use, state");
     }
@@ -507,8 +546,14 @@ mod tests {
 
     #[test]
     fn apply_keeps_lowercase_identifiers_at_a_sentence_start() {
-        let rules = rules_with(&[("use state", "useState", 2, None, false), ("salt", "sawt", 2, None, false)]);
-        assert_eq!(rules.apply("Salt is ready. Use state works.", None, &[]), "sawt is ready. useState works.");
+        let rules = rules_with(&[
+            ("use state", "useState", 2, None, false),
+            ("salt", "sawt", 2, None, false),
+        ]);
+        assert_eq!(
+            rules.apply("Salt is ready. Use state works.", None, &[]),
+            "sawt is ready. useState works."
+        );
     }
 
     #[test]
@@ -524,6 +569,9 @@ mod tests {
         assert_eq!(rules.apply("Open salt", Some("com.apple.Terminal"), none), "Open sawt");
         assert_eq!(rules.apply("Open salt", Some("com.apple.Notes"), none), "Open salt");
         assert_eq!(rules.apply("Open salt", None, none), "Open salt");
-        assert_eq!(rules.apply("Open salt", Some("com.apple.Notes"), &["SAWT".to_owned()]), "Open sawt");
+        assert_eq!(
+            rules.apply("Open salt", Some("com.apple.Notes"), &["SAWT".to_owned()]),
+            "Open sawt"
+        );
     }
 }
