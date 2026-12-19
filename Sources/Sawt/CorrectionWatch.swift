@@ -23,6 +23,7 @@ final class CorrectionWatch {
     private var watch: Watch?
     /// Only the length and location, even when correction learning is off.
     private var lastPaste: (element: AXUIElement?, selection: NSRange?, count: Int)?
+    private var continuation: TerminalContinuation?
     private var appSwitch: NSObjectProtocol?
 
     init(settings: AppSettings) {
@@ -31,7 +32,10 @@ final class CorrectionWatch {
         appSwitch = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.check() }
+            MainActor.assumeIsolated {
+                self?.continuation = nil
+                self?.check()
+            }
         }
     }
 
@@ -55,6 +59,8 @@ final class CorrectionWatch {
             // or learn corrections from terminal output.
             return (current, !current.terminalBuffer && (learn || joinProse) ? ScreenReader.field(at: current) : nil)
         }.value
+        let previous = continuation
+        continuation = nil
         guard let current else { return false }
         // A previous hold may have pasted while this one was recording.
         // Use the field we just read, before this paste changes it.
@@ -65,9 +71,12 @@ final class CorrectionWatch {
             watch = nil
             lastPaste = nil
         }
+        let input = HoldKeyMonitor.inputGeneration
         var insertion = text
         if joinProse, let field, let selection = current.selection {
             insertion = DictationContext(field: field.value, range: selection).insertion(text)
+        } else if joinProse, current.terminalBuffer, let previous {
+            insertion = previous.insertion(text, at: current, input: input)
         }
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier == destination.pid,
@@ -75,6 +84,9 @@ final class CorrectionWatch {
         else {
             Self.log.notice("Paste paused: focus or clipboard changed, or shortcut unavailable")
             return false
+        }
+        if joinProse {
+            continuation = TerminalContinuation(insertion, at: current, input: input)
         }
         lastPaste = (current.element, current.selection, insertion.utf16.count)
         if settings.learnsCorrections, let field {
@@ -102,7 +114,7 @@ final class CorrectionWatch {
         }
     }
 
-    private func learn(_ fixes: [(heard: String, meant: String)], app: String?) {
+    func learn(_ fixes: [(heard: String, meant: String)], app: String?) {
         guard settings.learnsCorrections else { return }
         for fix in fixes {
             do {

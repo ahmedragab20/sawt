@@ -75,7 +75,7 @@ live through the start sound so you can speak as soon as the water appears. Turn
 
 Sawt prepares the final transcript during pauses and works through completed sections of long recordings
 while you speak, even with **Live Words** off. It reuses only matching audio with the same recognition
-settings. The model unloads after five idle minutes, or sooner if macOS needs memory. Your next hold reloads it.
+settings. The model normally unloads after five idle minutes, or sooner if macOS needs memory. Your next hold reloads it.
 
 A cancelled download keeps what it fetched. **Manage Models…** shows how much, with **Resume** to continue from there and
 **Discard** to delete it.
@@ -87,12 +87,32 @@ and a clean transcript mode. With **Apply Spoken Edits** enabled, they try to re
 recognition. The normal editing pass also checks the entire hold for restarts before fitting nearby spellings.
 Turn off **Apply Spoken Edits** to request verbatim speech. Other settings such as list formatting still apply.
 
-With at least two models installed, choose **Compare My Voice…** from the menu or **Manage Models…**. Click **Record a sample**, say a short
+Choose **Compare My Voice…** from the menu or **Manage Models…**. Click **Record a sample**, say a short
 message naturally, then click **Stop and compare**. Recording stops after 20 seconds. Leaving the window during
 recording discards the sample. Nothing is pasted. The models run one at a time on the same in-memory audio.
 Type your intended wording to count word errors and choose **Use** to switch. Try a few different messages.
-The reference is only used for scoring. This test excludes screen context, learned words, extra AI review,
-model loading time and paste time. Close the window to clear the comparison.
+The reference is only used for scoring in this comparison. A single take excludes app and spelling corrections,
+screen context, extra AI review, model loading time and paste time. Close the window to clear the unsaved comparison.
+
+### Learning from your sessions
+
+**Context & Learning → Learn From Sessions** is on by default. Sawt counts successful dictations by
+local hour and keeps the last three short recordings (up to 20 seconds each) in memory for five minutes.
+After three short dictations within five minutes in your busiest hour, the model can stay warm for ten
+idle minutes. It still unloads under memory pressure. Turning the setting off clears recent clips and
+hourly counts. **Learn From Corrections** is a separate setting.
+
+In **Compare My Voice…**, choose a recent dictation or record a sample. Correct **Intended wording**
+and press **Save sample on this Mac**. This keeps the audio, confirmed wording and source app ID
+when available in `~/Library/Application Support/sawt/VoiceSamples`. No screen context is saved.
+For Rex terminal samples, saving a correction also counts toward the two sightings needed to learn
+a word when **Learn From Corrections** is enabled. Ordinary editable fields already have a correction watcher.
+
+**Replay all** runs each installed model over the same saved recordings, up to 50. Compare word errors
+before and after app and spelling corrections, review differences, and check median processing time. These samples
+can include words Sawt has learned, so use fresh recordings too when judging accuracy. Expand **Saved samples**
+to delete individual recordings and references. Saved samples last until deleted. Remove learned word
+pairs separately under **Learned Words**.
 
 ### Review before pasting
 
@@ -115,6 +135,9 @@ outcome. If the model is unavailable, fails or runs out of time, sawt keeps the 
 Sawt checks the app, window, field and selection before pasting. It avoids known password fields.
 In a read-only Rex terminal pane, incoming output can move the reported cursor without changing
 where a paste goes. Sawt allows that movement if the same pane is focused and no text is selected.
+With screen context enabled, Sawt can add a space between consecutive dictations in that pane.
+It uses the ending of its own paste, never the scrollback, to decide on spacing. Typing, clicking,
+switching apps or going 60 seconds between pastes clears that assumption.
 
 If sawt pauses a paste, click the field where you want the words, then click **Insert** in the
 **Dictation ready** notice. Or click **Copy** and press ⌘V yourself. The notice stays for 30 seconds.
@@ -123,7 +146,7 @@ The sawt menu also has **Insert Last Dictation**, **Copy Last Dictation** and, w
 when it differs from the finished text.
 
 Sawt keeps the latest result and any earlier unpasted results in memory, up to five total.
-Each expires after five minutes. Audio and screen captures are never saved.
+Each expires after five minutes. Only explicitly saved voice samples keep audio on disk. Screen captures are never saved.
 
 ## Spoken lists
 
@@ -155,8 +178,15 @@ The **Context & Learning** submenu holds these controls. With **Use Screen Conte
 window title and the text around the cursor, keeping selected text separate. When a draft
 is short it also looks for visible text in the same window through Accessibility, such as the discussion above
 a reply box. With `useState`, `getUserById` or `PLAN.md` in view, "use state", "get user by ID" and "plan dot md"
-can take those spellings. This works with every speech model. Whisper and Qwen3-ASR also get the terms before
-they transcribe. Turn off **Use Screen Context** to stop reading this text for dictation and review.
+can take those spellings. This works with every speech model. A visible name can also resolve a split spelling
+when all the letters match and the separate words aren't also on screen.
+
+Whisper and Qwen3-ASR also receive vocabulary hints while listening. In a Rex terminal pane, Sawt reads
+Homebrew command links in `/opt/homebrew/bin` and `/usr/local/bin` once per launch. If the window title
+names a command, its package name can help recognition. In a pane with little context, Sawt can suggest
+up to twelve package names whose commands abbreviate them. These hints stay in memory and never trigger
+text replacements. Sawt never runs the commands or reads shell history files. Turn off **Use Screen Context**
+to stop using window text and command links.
 
 Terminals and some other apps share little text. **Read Screen Text** uses on-device text recognition on the focused
 window when Accessibility has little context. It is off until you turn it on, and needs Screen Recording, which macOS asks
@@ -167,7 +197,7 @@ dictate or switch apps. After the same fix twice, sawt writes it your way. A fix
 applies in the app you made it in, or when its term is on screen. **Learned Words** lists what it has learned.
 Choose a word to forget it.
 
-Nothing read from the screen is stored. The only thing kept is the learned word pairs, in
+Sawt discards screen context. It keeps learned word pairs in
 `~/Library/Application Support/sawt/rules.json`.
 
 ## Spoken edits

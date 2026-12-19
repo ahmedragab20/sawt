@@ -22,7 +22,13 @@ pub mod review;
 pub fn terms(screen: &str) -> Vec<String> {
     let mut tally = Tally::default();
     for line in screen.lines() {
-        let tokens = line_tokens(line);
+        let mut tokens = line_tokens(line);
+        // A standalone label or window title isn't a sentence opener.
+        if let [token] = tokens.as_mut_slice()
+            && token.text == line.trim()
+        {
+            token.opens = false;
+        }
         let shouted = shouted(&tokens);
         for token in &tokens {
             add_terms(token, shouted, &mut tally);
@@ -859,6 +865,14 @@ fn best_term<'t>(heard: &[&str], terms: &'t [String], forms: &[Spoken], shown: &
         let (term, _) = candidates.next()?;
         return candidates.next().is_none().then_some(term.as_str());
     }
+    // A recognizer may split a name even if its displayed spelling has
+    // no internal capitals. Require all its letters, a name-like reading
+    // and no competing visible spelling of the phrase.
+    let joined = (heard.len() > 1
+        && !on_screen
+        && heard[0].starts_with(char::is_uppercase)
+        && heard.iter().all(|part| part.bytes().all(|c| c.is_ascii_alphabetic())))
+    .then(|| heard.concat());
     let form = Spoken::new(&said);
     let mut best: Option<((u8, usize), usize)> = None;
     let mut tied = false;
@@ -868,10 +882,15 @@ fn best_term<'t>(heard: &[&str], terms: &'t [String], forms: &[Spoken], shown: &
         } else if term.eq_ignore_ascii_case(&said) {
             // Only the case differs, which matters for `GitHub` and `JSON` but
             // not for "Parakeet", whose capital may be the sentence's.
-            if !term.chars().skip(1).any(|c| c.is_ascii_uppercase()) || shown.exact.contains(said.as_str()) {
+            let internal_capital = |s: &str| s.chars().skip(1).any(|c| c.is_ascii_uppercase());
+            if shown.exact.contains(said.as_str())
+                || !(internal_capital(term) || capitalized(term) && internal_capital(&said))
+            {
                 continue;
             }
             (1, 0)
+        } else if joined.as_ref().is_some_and(|s| term.eq_ignore_ascii_case(s)) && capitalized(term) {
+            (2, 0)
         } else {
             if on_screen || heard.len() > term_form.most_words {
                 continue;
@@ -1193,6 +1212,52 @@ mod tests {
 
     fn fitted(text: &str, screen: &str) -> String {
         fit(text, &terms(screen), screen)
+    }
+
+    #[test]
+    fn a_terminal_does_not_decide_what_the_speaker_meant() {
+        let screen = "Using Neovim in Rex";
+        for phrase in [
+            "Start a new event, please.",
+            "Start a new event at noon.",
+            "Start a new VM, please.",
+            "Start a new Vim plugin.",
+            "Start near him, please.",
+            "Start Vim, please.",
+            "Type `neo vim`.",
+            "Start Neo, Vim and Emacs.",
+            "Start Neo\nVim.",
+        ] {
+            assert_eq!(
+                fit_in_app(phrase, &terms(screen), screen, Some("com.superlogical.rex")),
+                phrase
+            );
+        }
+        for literal in [
+            "Start Neo Vim, please.",
+            "Open Neavim.",
+            "Start neovim, please.",
+            "Check my vim keybindings.",
+        ] {
+            assert_eq!(fitted(literal, ""), literal);
+        }
+    }
+
+    #[test]
+    fn isolated_names_supply_hints_without_promoting_sentence_openers() {
+        assert_eq!(
+            terms("Neovim\nDatadog\nThe\nDebugging the tests.\nFinished."),
+            owned(&["Neovim", "Datadog"])
+        );
+        assert_eq!(fitted("Start Neo Vim, please.", "Neovim"), "Start Neovim, please.");
+        assert_eq!(fitted("Start NeoVim, please.", "Neovim"), "Start Neovim, please.");
+        assert_eq!(fitted("Open Post man.", "Launch Postman"), "Open Postman.");
+        assert_eq!(fitted("Try Data dog.", "Connect Datadog"), "Try Datadog.");
+        assert_eq!(fitted("Try Data dog.", "Connect Datadog and Data dog"), "Try Data dog.");
+        assert_eq!(
+            fitted("The post man arrived.", "Launch Postman"),
+            "The post man arrived."
+        );
     }
 
     #[test]

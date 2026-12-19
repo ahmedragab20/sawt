@@ -328,7 +328,8 @@ impl Rules {
                             && !text[t.start..t.core_start].contains(['-', '@', '/', '`', '#', '$', '_'])
                             && !text[t.core_end..t.end].contains(['/', '`', '_'])
                             // Punctuation between the words of a phrase breaks it.
-                            && (k == 0 || t.core_start == t.start)
+                            && (k == 0 || (t.core_start == t.start
+                                && !text[toks[i + k - 1].end..t.start].contains(['\n', '\r'])))
                             && (k + 1 == n || t.core_end == t.end)
                     })
             });
@@ -423,6 +424,14 @@ mod tests {
     fn rewording_is_ignored() {
         assert!(corrections("Please send the report today", "Kindly mail the summary tomorrow").is_empty());
         assert!(corrections("send the report", "send the quarterly financial report").is_empty());
+        assert!(corrections("Start a new event, please.", "Start Neovim, please.").is_empty());
+        assert!(
+            corrections(
+                "Please start a new event in this window.",
+                "Please start Neovim in this window."
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -574,6 +583,7 @@ mod tests {
         );
         assert_eq!(rules.apply("salty salt-water", None, &[]), "salty salt-water");
         assert_eq!(rules.apply("use, state", None, &[]), "use, state");
+        assert_eq!(rules.apply("use\nstate", None, &[]), "use\nstate");
         assert_eq!(rules.apply("--salt @salt `salt`", None, &[]), "--salt @salt `salt`");
     }
 

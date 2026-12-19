@@ -89,10 +89,12 @@ enum ScreenReader {
         var context = DictationContext()
         guard !target.secure else { return context }
         let start = Date()
-        if let field = field(at: target) {
+        let field = field(at: target)
+        if let field {
             context = DictationContext(field: field.value, range: field.selection)
-            partial(context)
         }
+        context.terminalBuffer = target.terminalBuffer
+        if field != nil || target.terminalBuffer { partial(context) }
         if let window = target.window {
             AXUIElementSetMessagingTimeout(window, axTimeout)
             context.title = String((attribute(kAXTitleAttribute, of: window) as? String ?? "").prefix(300))

@@ -102,9 +102,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(action("Manage Models…", #selector(openModels), symbol: "square.stack.3d.up", key: ","))
-        if installed.count > 1 {
-            menu.addItem(action("Compare My Voice…", #selector(compareVoice), symbol: "waveform.badge.magnifyingglass"))
-        }
+        menu.addItem(action("Compare My Voice…", #selector(compareVoice), symbol: "waveform.badge.magnifyingglass"))
         menu.addItem(.separator())
         let words = action("Live Words", #selector(toggleLiveWords), symbol: "captions.bubble")
         words.state = settings.showsLiveWords ? .on : .off
@@ -142,6 +140,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         learning.state = settings.learnsCorrections ? .on : .off
         learning.toolTip = "Fix a word sawt misheard, and once it has seen the same fix twice, it writes it your way"
         privacy.addItem(learning)
+        let sessions = action("Learn From Sessions", #selector(toggleSessions), symbol: "clock")
+        sessions.state = dictation.sessions.enabled ? .on : .off
+        sessions.toolTip = "Count uses by hour and keep up to three short pastes in memory for five minutes. Turn off to clear both. Saved samples stay until deleted."
+        privacy.addItem(sessions)
         if let learned = learnedWords() {
             privacy.addItem(learned)
         }
@@ -301,6 +303,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func toggleScreenText() {
         settings.readsScreenText.toggle()
         if settings.readsScreenText { ScreenReader.requestCapture() }
+    }
+
+    @objc private func toggleSessions() {
+        dictation.sessions.enabled.toggle()
     }
 
     @objc private func toggleLearning() {

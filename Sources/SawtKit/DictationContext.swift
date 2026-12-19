@@ -4,6 +4,7 @@ import Foundation
 /// from text that will be replaced and from text in the rest of the window.
 public struct DictationContext: Sendable, Equatable {
     public var title = ""
+    public var terminalBuffer = false
     public var visible = ""
     public var before = ""
     public var selection = ""
@@ -24,13 +25,35 @@ public struct DictationContext: Sendable, Equatable {
         after = String(field[selected.upperBound...].prefix(1000))
     }
 
+    private var titleParts: [String] {
+        title.split(whereSeparator: { "•·—|".contains($0) })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Package names help the decoder only. Keep them out of the screen
+    /// text used by subsequent spelling corrections and review.
+    public func vocabulary(_ terms: [String], commands: @autoclosure () -> CommandVocabulary) -> [String] {
+        guard terminalBuffer else { return terms }
+        let tools = commands()
+        if let name = titleParts.lazy.compactMap({ tools.packages[$0] }).first {
+            guard !terms.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return terms }
+            return [name] + terms
+        }
+        // Only supplement sparse context. A longer list of nearby names
+        // provides better evidence than unrelated installed packages.
+        guard terms.count < 6 else { return terms }
+        let known = Set(terms.map { $0.lowercased() })
+        return terms + tools.abbreviations.filter { !known.contains($0.lowercased()) }
+    }
+
     /// The vocabulary has a cap and breaks ties by first occurrence. Feed
     /// it nearby lines first. The model prompt keeps the original order.
     public var screen: String {
         func latestFirst(_ text: String) -> String {
             text.split(whereSeparator: \.isNewline).reversed().joined(separator: "\n")
         }
-        return [title, latestFirst(before), selection, after, latestFirst(visible)]
+        return [titleParts.joined(separator: "\n"), latestFirst(before), selection, after, latestFirst(visible)]
             .filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
@@ -60,6 +83,29 @@ public struct DictationContext: Sendable, Equatable {
         return "Context: \(context)\nSpeech: \(try quoted(speech))\nDRAFT: \(try quoted(draft))"
     }
 
+    /// A recognizer can omit a space even within one hold. Limit repair
+    /// to plain words so URL queries, member access and operators survive.
+    public static func separateSentences(_ text: String) -> String {
+        guard text.contains("?") || text.contains("!") else { return text }
+        return text.replacingOccurrences(
+            of: #"(?<!\S)([A-Za-z]+[?!])(?=[A-Z][a-z]*[,.!?]?(?:\s|$))"#,
+            with: "$1 ", options: .regularExpression
+        )
+    }
+
+    static func endsProse(_ text: String) -> Bool {
+        guard let last = text.last else { return false }
+        if "”’»\"".contains(last) {
+            return text.dropLast().last.map { ".?!؟…".contains($0) } ?? false
+        }
+        return last.isLetter || last.isNumber || ".,;:?!؟،؛…".contains(last)
+    }
+
+    static func startsProse(_ text: String) -> Bool {
+        guard let first = text.first else { return false }
+        return first.isLetter || first.isNumber || "“‘«\"".contains(first)
+    }
+
     /// Join prose at the actual caret. Leave code, line breaks and punctuation
     /// in the surrounding field intact. Never copy any of that text into a paste.
     public func insertion(_ text: String) -> String {
@@ -77,12 +123,11 @@ public struct DictationContext: Sendable, Equatable {
            result.count > 1, !result.hasSuffix("..") {
             result.removeLast()
         }
-        if let previous = before.last, previous.isLetter || previous.isNumber || ".,;:?!".contains(previous),
-           let first = result.first, first.isLetter || first.isNumber {
+        if Self.endsProse(before), Self.startsProse(result) {
             result = " " + result
         }
         if let next = after.first, next.isLetter || next.isNumber,
-           let last = result.last, last.isLetter || last.isNumber || ".,;:?!".contains(last) {
+           Self.endsProse(result) {
             result += " "
         }
         return result

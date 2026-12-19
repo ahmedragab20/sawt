@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import os
 
 /// Watches the Option keys everywhere, without taking them from other apps.
 ///
@@ -10,6 +11,11 @@ import CoreGraphics
 /// once. Only decisions reach the main thread: starting the microphone in the
 /// callback would freeze typing system-wide.
 public final class HoldKeyMonitor: @unchecked Sendable {
+    /// Invalidate terminal continuity on edits, clicks and lost events.
+    /// No key codes or typed text are retained.
+    private static let interruptions = OSAllocatedUnfairLock(initialState: UInt64.zero)
+    public static var inputGeneration: UInt64 { interruptions.withLock { $0 } }
+
     private static let optionKeys: Set<Int64> = [58, 61]
 
     /// Runs on the tap's thread. It lives here, not inline in `start()`: a
@@ -77,6 +83,9 @@ public final class HoldKeyMonitor: @unchecked Sendable {
             input = self.input(forFlagsChange: event)
         default:
             input = .interrupted
+        }
+        if input == .interrupted {
+            Self.interruptions.withLock { $0 &+= 1 }
         }
         queue.async { [self] in
             apply(input)

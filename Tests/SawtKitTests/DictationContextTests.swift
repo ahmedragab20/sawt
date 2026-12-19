@@ -49,6 +49,48 @@ import Testing
         #expect(prompt.contains("oldCode()\\nnearCursor()"))
     }
 
+    @Test func titleComponentsAreSeparateFromProseAndTheOriginalTitleSurvivesReview() throws {
+        var context = DictationContext()
+        context.title = "Datadog — project • docs"
+        #expect(context.screen == "Datadog\nproject\ndocs")
+        #expect(try context.prompt(speech: "", draft: "", app: nil).contains(context.title))
+    }
+
+    @Test func terminalHintsComeFromInstalledCommandsAndNeverBecomeScreenText() throws {
+        let files = FileManager.default
+        let bin = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: bin, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: bin) }
+        for (command, target) in [
+            ("rg", "../Cellar/ripgrep/15.1.0/bin/rg"),
+            ("abc", "../Cellar/alphabet/1.0/bin/abc"),
+            ("tr", "../Cellar/rust/1.0/bin/tr"),
+            ("other", "../Cellar/unrelated/1.0/bin/different"),
+            ("tool", "../../private/hidden/1.0/bin/tool"),
+            ("demo", "../Cellar/demo/1.0/bin/demo"),
+        ] {
+            try files.createSymbolicLink(atPath: bin.appendingPathComponent(command).path, withDestinationPath: target)
+        }
+        var context = DictationContext()
+        context.visible = "abc"
+        let commands = CommandVocabulary(in: [bin])
+        #expect(context.vocabulary(["Example"], commands: commands) == ["Example"])
+        context.terminalBuffer = true
+        #expect(context.vocabulary([], commands: commands) == ["Ripgrep"])
+        context.title = "rg • rg"
+        #expect(context.vocabulary([], commands: commands) == ["Ripgrep"])
+        #expect(context.vocabulary(["RipGrep"], commands: commands) == ["RipGrep"])
+        #expect(context.screen == "rg\nrg\nabc")
+        context.title = "abc — project"
+        #expect(context.vocabulary([], commands: commands) == ["Alphabet"])
+        for title in ["other", "tool", "demo", "../abc", "open abc here", "absent"] {
+            context.title = title
+            #expect(context.vocabulary([], commands: commands) == ["Ripgrep"])
+        }
+        #expect(context.vocabulary(["A", "B", "C", "D", "E", "F"], commands: commands) == ["A", "B", "C", "D", "E", "F"])
+        #expect(context.vocabulary([], commands: CommandVocabulary(in: [])) == [])
+    }
+
     @Test func joinsProseWithoutDuplicatingAnExistingFullStop() {
         var context = DictationContext()
         context.before = "Please review"
@@ -65,6 +107,28 @@ import Testing
         #expect(context.insertion("") == "")
         #expect(context.insertion("Wait...") == "Wait...")
         #expect(context.insertion("- One\n- Two") == "- One\n- Two")
+    }
+
+    @Test func questionsAndQuotedSentencesSeparateFromTheNextHold() {
+        var context = DictationContext()
+        for ending in ["Ready?", "Ready!”", "هل انتهيت؟", "Done…"] {
+            context.before = ending
+            #expect(context.insertion("If so, continue.") == " If so, continue.")
+            #expect(context.insertion(" If so") == " If so")
+        }
+        context.before = "Ready?"
+        #expect(context.insertion("“Yes.”") == " “Yes.”")
+        #expect(context.insertion("!") == "!")
+        context.before = "Ready? "
+        #expect(context.insertion("If so") == "If so")
+    }
+
+    @Test func repairsJoinedQuestionsWithinOneRecordingWithoutSplittingCodeOrURLs() {
+        let repair = DictationContext.separateSentences
+        #expect(repair("New architecture?If so, continue!Then stop.") == "New architecture? If so, continue! Then stop.")
+        for text in ["Ready? If so", "https://example.org/search?Query=Hi", "foo?.bar", "a?Yes:No", "foo!Bar()", "v1.2.3"] {
+            #expect(repair(text) == text)
+        }
     }
 
     @Test func noAutomaticSpacesInsideIdentifiers() {
@@ -112,6 +176,19 @@ import Testing
                              selection: NSRange(location: offset, length: selection), terminalBuffer: terminal)
         }
         let start = target(10)
+        let time = ContinuousClock.now
+        let previous = TerminalContinuation("Ready for the new architecture?", at: start, input: 1, now: time)
+        let next = "If so, continue."
+        #expect(previous?.insertion(next, at: target(250), input: 1, now: time) == " " + next)
+        #expect(previous?.insertion(next, at: start, input: 2, now: time) == next)
+        #expect(previous?.insertion(next, at: start, input: 1, now: time + .seconds(60)) == next)
+        #expect(previous?.insertion(" If so", at: start, input: 1, now: time) == " If so")
+        #expect(previous?.insertion(", please", at: start, input: 1, now: time) == ", please")
+        #expect(TerminalContinuation("Ready? ", at: start, input: 1) == nil)
+        #expect(TerminalContinuation("path/", at: start, input: 1) == nil)
+        for other in [target(10, selection: 1), target(10, terminal: false), target(10, secure: true)] {
+            #expect(previous?.insertion(next, at: other, input: 1, now: time) == next)
+        }
         #expect(start.permits(target(250)))
         #expect(!start.permits(target(250, selection: 5)))
         #expect(!target(10, selection: 1).permits(target(250)))
@@ -121,6 +198,7 @@ import Testing
             let changed = PasteDestination(pid: 2, window: win, element: field, secure: false,
                                            selection: NSRange(location: 250, length: 0), terminalBuffer: true)
             #expect(!start.permits(changed))
+            #expect(previous?.insertion(next, at: changed, input: 1, now: time) == next)
         }
     }
 }

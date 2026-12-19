@@ -185,7 +185,7 @@ struct ModelsView: View {
                     .tracking(-0.35)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                if library.models.filter(\.installed).count > 1 {
+                if library.models.contains(where: \.installed) {
                     Button(action: compare) {
                         Label("Compare My Voice", systemImage: "waveform.badge.magnifyingglass")
                     }

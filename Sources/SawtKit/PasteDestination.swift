@@ -49,3 +49,28 @@ public struct PasteDestination: @unchecked Sendable {
         return nil
     }
 }
+
+/// A terminal exposes scrollback, not the prompt. Remember only whether
+/// Sawt left a prose boundary in this pane. Never retain the pasted words.
+public struct TerminalContinuation: Sendable {
+    private let destination: PasteDestination
+    private let time: ContinuousClock.Instant
+    private let input: UInt64
+
+    public init?(_ text: String, at destination: PasteDestination, input: UInt64, now: ContinuousClock.Instant = .now) {
+        guard destination.terminalBuffer, !destination.secure,
+              destination.window != nil, destination.element != nil,
+              (destination.selection?.length ?? 0) == 0,
+              DictationContext.endsProse(text) else { return nil }
+        self.destination = destination
+        self.input = input
+        self.time = now
+    }
+
+    public func insertion(_ text: String, at current: PasteDestination, input: UInt64,
+                          now: ContinuousClock.Instant = .now) -> String {
+        guard current.terminalBuffer, destination.permits(current), input == self.input,
+              now - time < .seconds(60), DictationContext.startsProse(text) else { return text }
+        return " " + text
+    }
+}

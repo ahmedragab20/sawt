@@ -16,9 +16,6 @@ final class Dictation {
     }
 
     private static let previewCheck: TimeInterval = 0.1
-    /// A model unused for this long is parked. Loading it again takes about
-    /// 0.15 s and starts with the next hold, so the hold covers it.
-    private static let idleLimit: TimeInterval = 300
     /// Read with `log show --last 10m --predicate 'subsystem == "dev.sawt.app"'`.
     private nonisolated static let log = Logger(subsystem: "dev.sawt.app", category: "timing")
 
@@ -30,7 +27,9 @@ final class Dictation {
     private let hud: StatusHUD
     private let cues: CuePlayer
     private let settings: AppSettings
+    let sessions: VoiceSessions
     private let corrections: CorrectionWatch
+
     /// Everything that touches the engine runs here, one job at a time.
     private let worker = DispatchQueue(label: "sawt.engine", qos: .userInitiated)
     private var engine: SpeechEngine?
@@ -57,7 +56,7 @@ final class Dictation {
     /// At most one preview, even on a slow model. New audio supersedes any
     /// intermediate updates we missed while it was running.
     private var previewing: (recorder: Recorder, engine: SpeechEngine, kind: PreviewSchedule.Kind, voiced: Int)?
-    /// Parks the model once it has gone unused for `idleLimit`.
+    /// Parks the model after a period of inactivity.
     private var parking: DispatchWorkItem?
     private let memoryPressure = DispatchSource.makeMemoryPressureSource(
         eventMask: [.normal, .warning, .critical], queue: .main
@@ -75,7 +74,8 @@ final class Dictation {
         return engine == nil ? .needsModel : .ready
     }
 
-    init(hud: StatusHUD, cues: CuePlayer, settings: AppSettings) {
+    init(hud: StatusHUD, cues: CuePlayer, settings: AppSettings, sessions: VoiceSessions = VoiceSessions()) {
+        self.sessions = sessions
         self.hud = hud
         self.cues = cues
         self.settings = settings
@@ -140,6 +140,13 @@ final class Dictation {
         }
     }
 
+    func confirm(_ sample: VoiceSample, reference: String) {
+        // Editable fields already have their own watcher. Never count the
+        // same correction twice or infer edits from terminal scrollback.
+        guard sample.terminal, sessions.enabled, settings.learnsCorrections else { return }
+        corrections.learn(LearnedRules.corrections(pasted: sample.text, edited: reference), app: sample.app)
+    }
+
     func previewLiveWords() {
         guard !isBusy else { return }
         notice.dismiss()
@@ -164,7 +171,8 @@ final class Dictation {
             return
         }
         // Resolve focus while the microphone opens, before showing any UI.
-        let landing = Landing(front: NSWorkspace.shared.frontmostApplication, review: settings.reviewsDictation)
+        let landing = Landing(front: NSWorkspace.shared.frontmostApplication, review: settings.reviewsDictation,
+                              learn: sessions.enabled)
         let recorder = Recorder()
         let asked = Recorder.now
         do {
@@ -375,7 +383,7 @@ final class Dictation {
                             speech and draft \(Int((drafted - started) * 1000)) ms, \
                             delivery queue \(Int((Recorder.now - drafted) * 1000)) ms
                             """)
-                        await self.deliver(result, landing: landing, language: language, formatsLists: formatsLists)
+                        await self.deliver(result, samples: samples, landing: landing, language: language, formatsLists: formatsLists)
                         Self.log.notice(
                             "\(Int((Recorder.now - released) * 1000)) ms from release to text, \(seconds, format: .fixed(precision: 1)) s recorded"
                         )
@@ -386,7 +394,7 @@ final class Dictation {
     }
 
     private func deliver(
-        _ result: Result<DictationDraft, Error>, landing: Landing, language: String?, formatsLists: Bool
+        _ result: Result<DictationDraft, Error>, samples: [Float], landing: Landing, language: String?, formatsLists: Bool
     ) async {
         defer {
             pendingTranscriptions -= 1
@@ -426,6 +434,10 @@ final class Dictation {
             } else {
                 Self.log.notice("Paste paused: no destination at the start of the hold")
                 pasted = false
+            }
+            if pasted, let destination, landing.learn, sessions.enabled {
+                sessions.pasted(VoiceSample(samples: samples, text: finished.text, app: landing.appOnly.app,
+                                            terminal: destination.terminalBuffer))
             }
             let id = remember(finished, pasted: pasted)
             if !pasted { pendingNotice = id }
@@ -537,15 +549,16 @@ final class Dictation {
             Self.log.notice("idle model parked under memory pressure")
             return
         }
+        let idleLimit = sessions.usage.idleLimit(hour: Calendar.current.component(.hour, from: Date()))
         let park = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, !self.isBusy, self.engine === engine else { return }
                 self.worker.async { engine.park() }
-                Self.log.notice("model parked after \(Int(Self.idleLimit)) s unused")
+                Self.log.notice("model parked after \(Int(idleLimit)) s unused")
             }
         }
         parking = park
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleLimit, execute: park)
+        DispatchQueue.main.asyncAfter(deadline: .now() + idleLimit, execute: park)
     }
 }
 
@@ -556,12 +569,14 @@ private final class Landing: @unchecked Sendable {
     private var around: Surroundings
     private let lock = NSLock()
 
+    let learn: Bool
     let reviewer: LocalReview?
     let focus: Task<PasteDestination?, Never>
     @MainActor var allowsCaptions = false
     @MainActor var cancelled = false
 
-    @MainActor init(front: NSRunningApplication?, review: Bool) {
+    @MainActor init(front: NSRunningApplication?, review: Bool, learn: Bool) {
+        self.learn = learn
         reviewer = review ? LocalReview() : nil
         appOnly = Surroundings(app: front?.bundleIdentifier)
         around = appOnly

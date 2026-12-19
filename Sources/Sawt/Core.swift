@@ -50,8 +50,9 @@ struct Surroundings: Encodable, Sendable {
 
 /// Terms a model should expect where the text lands: learned ones, then those on screen.
 func contextTerms(_ around: Surroundings) -> [String] {
-    guard let json = sawt_context_terms(around.json, nil).map(takeString) else { return [] }
-    return (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
+    guard let json = sawt_context_terms(around.json, nil).map(takeString),
+          let terms = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else { return [] }
+    return around.context.vocabulary(terms, commands: .installed)
 }
 
 /// Applies learned rules, then puts terms on screen in place of words that sound like them.
@@ -70,7 +71,7 @@ struct DictationDraft: Sendable {
     init(raw: String, around: Surroundings, appliesEdits: Bool) {
         self.raw = raw
         self.around = around
-        speech = appliesEdits ? applyingEdits(in: raw) : raw
+        speech = appliesEdits ? applyingEdits(in: DictationContext.separateSentences(raw)) : raw
         draft = fittingContext(in: speech, around)
     }
 
