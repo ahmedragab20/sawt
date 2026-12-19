@@ -44,11 +44,13 @@ final class Recorder: @unchecked Sendable {
         return (voice, latestHeardUntil)
     }
 
-    /// Everything recorded so far, with where the voice last was in it.
-    func snapshot() -> (samples: [Float], trail: VoiceTrail) {
+    /// Copy on the speech worker. Sharing the array with a full preview
+    /// would make the next microphone callback copy the entire take.
+    func snapshot(recentOnly: Bool) -> [Float] {
         lock.lock()
         defer { lock.unlock() }
-        return (samples, voice)
+        let count = recentOnly ? Int(6 * Self.sampleRate) : samples.count
+        return samples.withUnsafeBufferPointer { Array($0.suffix(count)) }
     }
 
     func start() throws {

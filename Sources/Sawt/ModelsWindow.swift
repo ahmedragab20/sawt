@@ -166,91 +166,9 @@ private final class CancelledDownloads: @unchecked Sendable {
     }
 }
 
-private func isDark(_ appearance: NSAppearance) -> Bool {
-    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-}
-
-/// Text and controls on the glass. See `GlassVeil`.
-private let ink = Color(nsColor: NSColor(name: nil) { isDark($0) ? .white : .black })
-private let softText = ink.opacity(GlassVeil.softText)
-private let faintText = ink.opacity(GlassVeil.faintText)
-private let invertedInk = Color(nsColor: NSColor(name: nil) { isDark($0) ? .black : .white })
-
-private let rowShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-private let glassSpace = "glass"
-
-/// The glass behind the whole window. Reduce Transparency leaves the window's
-/// solid background, and a system without the layers gets the plain blur.
-private struct GlassBackground: NSViewRepresentable {
-    var pool: CGRect
-
-    func makeNSView(context: Context) -> NSView {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return NSView() }
-        if let glass = GlassPane() { return glass }
-        let frost = NSVisualEffectView()
-        frost.material = .underWindowBackground
-        frost.blendingMode = .behindWindow
-        frost.state = .active
-        return frost
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        (view as? GlassPane)?.pool = pool
-    }
-}
-
-private struct GlassButtonStyle: ButtonStyle {
-    enum Weight {
-        /// For the action a row is there for.
-        case prominent
-        case regular
-        /// For what shouldn't draw the eye, like Delete.
-        case quiet
-    }
-
-    var weight = Weight.regular
-
-    func makeBody(configuration: Configuration) -> some View {
-        GlassButton(configuration: configuration, weight: weight)
-    }
-}
-
-private struct GlassButton: View {
-    let configuration: ButtonStyleConfiguration
-    let weight: GlassButtonStyle.Weight
-    @State private var isHovered = false
-
-    private var fill: Color {
-        switch weight {
-        case .prominent: ink
-        case .regular: ink.opacity(isHovered ? 0.2 : 0.13)
-        case .quiet: ink.opacity(isHovered ? 0.1 : 0)
-        }
-    }
-
-    private var text: Color {
-        switch weight {
-        case .prominent: invertedInk
-        case .regular: ink
-        case .quiet: isHovered ? ink : softText
-        }
-    }
-
-    var body: some View {
-        configuration.label
-            .font(.system(size: 13, weight: weight == .quiet ? .medium : .semibold))
-            .foregroundStyle(text)
-            .padding(.horizontal, weight == .quiet ? 11 : 15)
-            .frame(height: 28)
-            .background(Capsule().fill(fill))
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .onHover { isHovered = $0 }
-    }
-}
-
 struct ModelsView: View {
     @ObservedObject var library: ModelLibrary
+    let compare: () -> Void
     @State private var pool = CGRect.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -261,17 +179,27 @@ struct ModelsView: View {
     var body: some View {
         let shelves = shelves
         VStack(alignment: .leading, spacing: 0) {
-            Text("Models")
-                .font(.system(size: 28, weight: .bold))
-                .tracking(-0.5)
-                .padding(EdgeInsets(top: 44, leading: 26, bottom: 14, trailing: 26))
+            HStack {
+                Text("Speech Models")
+                    .font(.system(size: 24, weight: .semibold))
+                    .tracking(-0.35)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if library.models.filter(\.installed).count > 1 {
+                    Button(action: compare) {
+                        Label("Compare My Voice", systemImage: "waveform.badge.magnifyingglass")
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                }
+            }
+            .padding(EdgeInsets(top: 38, leading: 27, bottom: 17, trailing: 24))
             if let message = library.message {
                 banner(message)
             }
             if let featured = shelves.featured {
                 ModelRow(model: featured, library: library, isFeatured: true)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(glassSpace)) } action: { pool = $0 }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 18)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -312,18 +240,22 @@ struct ModelsView: View {
             Button("Dismiss") { library.message = nil }.buttonStyle(GlassButtonStyle(weight: .quiet))
         }
         .padding(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 6))
-        .background(rowShape.fill(ink.opacity(0.12)))
+        .background(ClearFace(shape: rowShape))
         .padding(EdgeInsets(top: 0, leading: 14, bottom: 12, trailing: 14))
     }
 
     @ViewBuilder private func shelf(_ title: String, _ models: [CatalogModel]) -> some View {
         if !models.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(softText)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 4)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(title).font(.system(size: 13, weight: .semibold))
+                    Text(models.count, format: .number)
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(faintText)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 5)
                 ForEach(models) { model in
                     ModelRow(model: model, library: library)
                 }
@@ -338,6 +270,8 @@ private struct ModelRow: View {
     /// The model up front, in the water.
     var isFeatured = false
     @State private var isHovered = false
+
+    @State private var confirmingDelete = false
 
     private var isSelected: Bool { library.selected == model.id }
 
@@ -358,56 +292,83 @@ private struct ModelRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: isFeatured ? 3 : 2) {
-                if isFeatured, isSelected {
-                    Text("In use").font(.system(size: 12, weight: .semibold)).foregroundStyle(softText)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Group {
+            if isFeatured {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(isSelected ? "In use" : "Recommended",
+                          systemImage: isSelected ? "checkmark.circle.fill" : "sparkles")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(ink)
                     Text(model.name)
-                        .font(.system(size: isFeatured ? 22 : 14, weight: isFeatured ? .bold : .semibold))
-                        .tracking(isFeatured ? -0.3 : 0)
-                    if model.id == library.defaultModel {
-                        Text("Recommended").font(.system(size: 12, weight: .medium)).foregroundStyle(softText)
+                        .font(.system(size: 21, weight: .semibold)).tracking(-0.35)
+                    summary.padding(.trailing, 125)
+                    HStack(spacing: 12) {
+                        metadata
+                        Spacer(minLength: 0)
+                        controls
                     }
+                    .frame(minHeight: 32)
+                    .padding(.top, 4)
                 }
-                Text(model.summary)
-                    .font(.system(size: 13))
-                    .foregroundStyle(softText)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(details)
-                    .font(.system(size: 12))
-                    .monospacedDigit()
-                    .foregroundStyle(faintText)
-                    .help(model.accuracyLabel ?? "")
+                .padding(EdgeInsets(top: 19, leading: 21, bottom: 14, trailing: 18))
+            } else {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(model.name).font(.system(size: 14, weight: .semibold))
+                            if model.id == library.defaultModel {
+                                Text("Recommended").font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(softText)
+                            }
+                        }
+                        summary
+                        metadata
+                    }
+                    Spacer(minLength: 0)
+                    controls
+                }
+                .padding(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
             }
-            Spacer(minLength: 8)
-            controls
         }
-        .padding(isFeatured ? EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 18) : EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
-                if isHovered, !isFeatured {
-                    Rectangle().fill(ink.opacity(0.05))
+                if isFeatured {
+                    PoolLight()
+                } else if isHovered {
+                    ClearFace(shape: rowShape).opacity(0.65)
                 }
                 if film > 0 {
-                    WaterFilm(fraction: film).fill(ink.opacity(0.12))
+                    WaterFilm(fraction: film).fill(LinearGradient(
+                        colors: [ink.opacity(0.025), ink.opacity(0.13)],
+                        startPoint: .leading, endPoint: .trailing
+                    ))
                 }
             }
             .clipShape(shape)
-        }
-        .overlay {
-            if isFeatured {
-                shape.strokeBorder(ink.opacity(0.1), lineWidth: 0.5)
-            }
+            .animation(.easeOut(duration: 0.15), value: isHovered)
         }
         .contentShape(shape)
         .onHover { isHovered = $0 }
+        .confirmationDialog("Remove \(model.name)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button(model.installed ? "Delete" : "Discard", role: .destructive) { library.delete(model) }
+        }
     }
 
-    private var details: String {
-        [size, model.errorRateLabel, model.artifact.license].compactMap { $0 }.joined(separator: " · ")
+    private var summary: some View {
+        Text(model.summary)
+            .font(.system(size: 13))
+            .foregroundStyle(softText)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var metadata: some View {
+        Text([size, model.errorRateLabel, model.artifact.license].compactMap { $0 }.joined(separator: "  ·  "))
+            .font(.system(size: 11.5))
+            .monospacedDigit()
+            .foregroundStyle(faintText)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(model.accuracyLabel ?? "")
     }
 
     private var languageName: String {
@@ -437,11 +398,11 @@ private struct ModelRow: View {
             Text(languageName)
         }
         .menuStyle(.borderlessButton)
-        .font(.system(size: 12, weight: .semibold))
+        .font(.system(size: 12, weight: .medium))
         .fixedSize()
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 6)
         .frame(height: 28)
-        .background(Capsule().fill(ink.opacity(0.1)))
+        .foregroundStyle(softText)
         .accessibilityLabel("Language for \(model.name)")
     }
 
@@ -460,11 +421,13 @@ private struct ModelRow: View {
                     .monospacedDigit()
                     .fixedSize()
                     .padding(.trailing, 2)
-                Button("Discard") { library.delete(model) }.buttonStyle(GlassButtonStyle(weight: .quiet))
+                Button("Discard") { confirmingDelete = true }.buttonStyle(GlassButtonStyle(weight: .quiet))
                 Button("Resume") { library.download(model) }.buttonStyle(GlassButtonStyle(weight: .prominent))
             } else if !model.installed {
-                Button("Download") { library.download(model) }
-                    .buttonStyle(GlassButtonStyle(weight: isFeatured ? .prominent : .regular))
+                Button { library.download(model) } label: {
+                    Label("Download", systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(GlassButtonStyle(weight: isFeatured ? .prominent : .regular))
             } else if library.loading == model.id {
                 Text("Loading").font(.system(size: 13, weight: .semibold)).foregroundStyle(softText)
             } else {
@@ -472,9 +435,14 @@ private struct ModelRow: View {
                     languageMenu
                 }
                 if !isSelected {
-                    Button("Delete", role: .destructive) { library.delete(model) }
-                        .buttonStyle(GlassButtonStyle(weight: .quiet))
-                    Button("Use") { library.use(model.id) }.buttonStyle(GlassButtonStyle(weight: .prominent))
+                    Button(role: .destructive) { confirmingDelete = true } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(GlassButtonStyle(weight: .quiet))
+                    .accessibilityLabel("Delete \(model.name)")
+                    .help("Delete \(model.name)")
+                    Button("Use") { library.use(model.id) }
+                        .buttonStyle(GlassButtonStyle(weight: isFeatured ? .prominent : .regular))
                 }
             }
         }
@@ -491,8 +459,11 @@ final class ModelsWindowController {
     private let library: ModelLibrary
     private var window: NSWindow?
 
-    init(library: ModelLibrary) {
+    private let compare: () -> Void
+
+    init(library: ModelLibrary, compare: @escaping () -> Void) {
         self.library = library
+        self.compare = compare
     }
 
     func show() {
@@ -504,19 +475,8 @@ final class ModelsWindowController {
     }
 
     private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentViewController: NSHostingController(rootView: ModelsView(library: library)))
-        window.title = "sawt Models"
-        window.styleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
-        // The glass is part of the view, so the desktop shows through the window.
-        let isSolid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        window.isOpaque = isSolid
-        window.backgroundColor = isSolid ? .windowBackgroundColor : .clear
-        window.setContentSize(NSSize(width: 680, height: 640))
-        window.isReleasedWhenClosed = false
-        window.center()
+        let window = NSWindow(contentViewController: NSHostingController(rootView: ModelsView(library: library, compare: compare)))
+        window.styleForSawt(title: "sawt Models", size: NSSize(width: 710, height: 640))
         return window
     }
 }

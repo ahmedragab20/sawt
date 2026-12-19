@@ -28,6 +28,7 @@ icon:
 intro:
 	mkdir -p .build build
 	swiftc -O scripts/intro/*.swift Sources/SawtKit/SadMark.swift Sources/SawtKit/WaterModel.swift \
+		Sources/SawtKit/CaptionText.swift \
 		Sources/SawtKit/VoiceLevel.swift Sources/SawtKit/CueSound.swift Sources/SawtKit/Cues.swift -o .build/make-intro
 	.build/make-intro build/sawt-intro.mp4 --scale $(or $(SCALE),1)
 

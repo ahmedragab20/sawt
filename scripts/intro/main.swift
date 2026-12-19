@@ -12,6 +12,7 @@ func writePNG(_ image: CGImage, to url: URL) {
     CGImageDestinationFinalize(destination)
 }
 
+@MainActor
 func renderStills(into directory: URL, at times: [Double], scale: CGFloat) {
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let film = Film(scale: scale)
@@ -30,6 +31,7 @@ func renderStills(into directory: URL, at times: [Double], scale: CGFloat) {
     }
 }
 
+@MainActor
 func renderFilm(to output: URL, scale: CGFloat) throws {
     let sound = output.deletingPathExtension().appendingPathExtension("wav")
     try Soundtrack.render().write(to: sound)
@@ -76,9 +78,11 @@ if let flag = arguments.firstIndex(of: "--scale"), flag + 1 < arguments.count {
 if arguments.first == "--sound", arguments.count == 2 {
     try Soundtrack.render().write(to: URL(fileURLWithPath: arguments[1]))
 } else if arguments.first == "--stills", arguments.count >= 3 {
-    renderStills(into: URL(fileURLWithPath: arguments[1]), at: arguments.dropFirst(2).compactMap(Double.init), scale: scale)
+    MainActor.assumeIsolated {
+        renderStills(into: URL(fileURLWithPath: arguments[1]), at: arguments.dropFirst(2).compactMap(Double.init), scale: scale)
+    }
 } else if let path = arguments.first {
-    try renderFilm(to: URL(fileURLWithPath: path), scale: scale)
+    try MainActor.assumeIsolated { try renderFilm(to: URL(fileURLWithPath: path), scale: scale) }
 } else {
     print("usage: make-intro <out.mp4> [--scale 2] | --stills <dir> <seconds>...")
     exit(2)

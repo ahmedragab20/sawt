@@ -2,8 +2,8 @@ use std::ops::Range;
 use std::time::Instant;
 
 use transcribe_cpp::{
-    CancelToken, Error as RunError, Feature, Model, RunOptions, Session, TimestampKind, Transcript, VadOptions,
-    VadSession,
+    CancelToken, Error as RunError, Feature, Model, RunOptions, Session, TimestampKind, Transcript, TranscriptStyle,
+    VadOptions, VadSession,
 };
 
 use crate::audio::SAMPLE_RATE;
@@ -45,6 +45,8 @@ pub struct Engine {
     takes_vocabulary: bool,
     /// Terms the model is told to expect; empty for models that take none.
     vocabulary: Vec<String>,
+    /// Default on models without style control. Otherwise verbatim or clean.
+    style: TranscriptStyle,
 }
 
 /// What the model heard in one chunk of a recording.
@@ -78,6 +80,11 @@ impl Engine {
         }
         let model = Model::load(store.path(&entry.artifact))?;
         let takes_vocabulary = model.supports(Feature::Vocabulary);
+        let style = if model.supports(Feature::TranscriptStyle) {
+            TranscriptStyle::Verbatim
+        } else {
+            TranscriptStyle::Default
+        };
         let session = model.session()?;
 
         let vad_artifact = &catalog.vad().artifact;
@@ -94,6 +101,7 @@ impl Engine {
             stop_previews: CancelToken::new(),
             takes_vocabulary,
             vocabulary: Vec::new(),
+            style,
         })
     }
 
@@ -103,8 +111,35 @@ impl Engine {
         self.stop_previews.clone()
     }
 
+    /// A cancelled hold has no final transcription to consume its cache.
+    pub fn discard_previews(&mut self) {
+        self.previews.clear();
+        self.stop_previews.reset();
+    }
+
     pub fn model_id(&self) -> &str {
         &self.entry.id
+    }
+
+    pub fn takes_vocabulary(&self) -> bool {
+        self.takes_vocabulary
+    }
+
+    /// Remove false starts during decoding when supported. A preview made
+    /// with the other style is no longer a valid answer for the same audio.
+    pub fn set_clean(&mut self, clean: bool) {
+        if self.style == TranscriptStyle::Default {
+            return;
+        }
+        let next = if clean {
+            TranscriptStyle::Clean
+        } else {
+            TranscriptStyle::Verbatim
+        };
+        if self.style != next {
+            self.previews.clear();
+            self.style = next;
+        }
     }
 
     /// Tells a model that takes a vocabulary which terms to expect, most useful
@@ -126,7 +161,7 @@ impl Engine {
     pub fn prewarm(&mut self) -> Result<()> {
         let silence = vec![0.0; SAMPLE_RATE];
         let language = self.entry.language_hint(None)?;
-        heard_text(self.session.run(&silence, &run_options(language, &[])))?;
+        heard_text(self.session.run(&silence, &run_options(language, &[], self.style)))?;
         Ok(())
     }
 
@@ -156,7 +191,7 @@ impl Engine {
                 }
                 None => heard_text(
                     self.session
-                        .run(audio, &run_options(language.clone(), &self.vocabulary)),
+                        .run(audio, &run_options(language.clone(), &self.vocabulary, self.style)),
                 )?,
             };
             let text = text.trim();
@@ -173,6 +208,50 @@ impl Engine {
         })
     }
 
+    /// During speech the caller supplies only the most recent few seconds. This
+    /// changing window is for display only. At a pause we get the entire take
+    /// and can show the result of the usual, reusable preview instead.
+    pub fn caption(&mut self, pcm: &[f32], language: Option<&str>, paused: bool) -> Result<String> {
+        if pcm.is_empty() || self.stop_previews.is_cancelled() {
+            return Ok(String::new());
+        }
+        if paused && self.vad.is_some() {
+            if !self.prepare_preview(pcm, language, true)? {
+                return Ok(String::new());
+            }
+            return Ok(self
+                .previews
+                .iter()
+                .map(|part| part.text.trim())
+                .collect::<Vec<_>>()
+                .join(" "));
+        }
+        let language = self.entry.language_hint(language)?;
+        let recent = match self.preview_speech(pcm)? {
+            Some(speech) => match planned(&speech, pcm.len()).last() {
+                Some(span) => &pcm[span.clone()],
+                None => return Ok(String::new()),
+            },
+            None => pcm,
+        };
+        Ok(self.try_preview(recent, language)?.unwrap_or_default())
+    }
+
+    fn try_preview(&mut self, audio: &[f32], language: Option<String>) -> Result<Option<String>> {
+        if self.stop_previews.is_cancelled() {
+            return Ok(None);
+        }
+        self.session.set_cancel_token(&self.stop_previews);
+        let run = self
+            .session
+            .run(audio, &run_options(language, &self.vocabulary, self.style));
+        self.session.clear_cancel_token();
+        match run {
+            Err(RunError::Aborted { .. }) => Ok(None),
+            run => heard_text(run).map(Some),
+        }
+    }
+
     /// Transcribes ahead of time what is already settled in a recording still
     /// being made, so `transcribe` has less left to do once it ends: every chunk
     /// that later speech can't change, and the last one while the speaker is
@@ -180,12 +259,26 @@ impl Engine {
     /// used only if `transcribe` cuts the very same chunk from the same audio,
     /// so the text is the same with or without previews.
     pub fn preview(&mut self, pcm: &[f32], language: Option<&str>) -> Result<()> {
+        self.prepare_preview(pcm, language, true).map(|_| ())
+    }
+
+    /// During continuous dictation only prepare closed chunks. The end of
+    /// the recording is still growing, even if the detector found a gap.
+    pub fn checkpoint(&mut self, pcm: &[f32], language: Option<&str>) -> Result<()> {
+        self.prepare_preview(pcm, language, false).map(|_| ())
+    }
+
+    /// True only if the preview covers the most recent speech.
+    fn prepare_preview(&mut self, pcm: &[f32], language: Option<&str>, include_pause: bool) -> Result<bool> {
+        if self.stop_previews.is_cancelled() {
+            return Ok(false);
+        }
         let language = self.entry.language_hint(language)?;
-        let Some(speech) = self.speech(pcm)? else {
-            return Ok(());
+        let Some(speech) = self.preview_speech(pcm)? else {
+            return Ok(false);
         };
         let spoken_until = speech.last().map_or(0, |span| span.end);
-        let pausing = pcm.len() - spoken_until >= SETTLED_SAMPLES;
+        let pausing = include_pause && pcm.len() - spoken_until >= SETTLED_SAMPLES;
         let spans = planned(&speech, pcm.len());
         let settled = spans.len() - usize::from(!pausing && !spans.is_empty());
 
@@ -199,32 +292,37 @@ impl Engine {
                 heard.push(self.previews.swap_remove(known));
                 continue;
             }
-            if self.stop_previews.is_cancelled() {
-                break;
-            }
-            self.session.set_cancel_token(&self.stop_previews);
-            let run = self
-                .session
-                .run(audio, &run_options(language.clone(), &self.vocabulary));
-            self.session.clear_cancel_token();
-            match run {
-                Err(RunError::Aborted { .. }) => break,
-                run => match heard_text(run) {
-                    Ok(text) => heard.push(Heard {
-                        span: span.clone(),
-                        print: fingerprint(audio),
-                        language: language.clone(),
-                        text,
-                    }),
-                    Err(error) => {
-                        outcome = Err(error);
-                        break;
-                    }
-                },
+            match self.try_preview(audio, language.clone()) {
+                Ok(Some(text)) => heard.push(Heard {
+                    span: span.clone(),
+                    print: fingerprint(audio),
+                    language: language.clone(),
+                    text,
+                }),
+                Ok(None) => break,
+                Err(error) => {
+                    outcome = Err(error);
+                    break;
+                }
             }
         }
         self.previews = heard;
-        outcome
+        outcome.map(|()| pausing && self.previews.len() == spans.len() && !self.stop_previews.is_cancelled())
+    }
+
+    /// Releasing the key can also interrupt the scan for speech, before
+    /// recognition starts. Never leave the stop token on the final pass.
+    fn preview_speech(&mut self, pcm: &[f32]) -> Result<Option<Vec<Range<usize>>>> {
+        let Some(vad) = &mut self.vad else { return Ok(None) };
+        vad.set_cancel_token(&self.stop_previews);
+        let speech = self.speech(pcm);
+        if let Some(vad) = &mut self.vad {
+            vad.clear_cancel_token();
+        }
+        match speech {
+            Err(Error::Engine(RunError::Aborted { .. })) => Ok(None),
+            other => other,
+        }
     }
 
     /// Where the speech is, or `None` without the silence model.
@@ -270,9 +368,10 @@ fn heard_text(run: transcribe_cpp::Result<Transcript>) -> Result<String> {
     }
 }
 
-fn run_options(language: Option<String>, vocabulary: &[String]) -> RunOptions {
+fn run_options(language: Option<String>, vocabulary: &[String], style: TranscriptStyle) -> RunOptions {
     RunOptions {
         language,
+        transcript_style: style,
         timestamps: TimestampKind::None,
         vocabulary: vocabulary.to_vec(),
         ..RunOptions::default()

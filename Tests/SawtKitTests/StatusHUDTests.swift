@@ -59,6 +59,66 @@ private final class Meter {
 
 @MainActor
 @Suite struct StatusHUDTests {
+    @Test(arguments: [false, true])
+    func liveWordsLeaveTheListeningWaveAndReleaseUnchanged(plain: Bool) {
+        let hud = StatusHUD(plain: plain)
+        let original = StatusHUD(plain: plain)
+        defer {
+            hud.panel.orderOut(nil)
+            original.panel.orderOut(nil)
+        }
+        let meter = Meter()
+        hud.listen { meter.level }
+        original.listen { meter.level }
+        // Both timers limit their first step to 0.1 seconds.
+        let start = CACurrentMediaTime() + 1
+        for frame in 0..<150 {
+            meter.level = frame % 29 < 10 ? 1 : 0
+            switch frame {
+            case 36: hud.caption("Please")
+            case 54: hud.caption("Please send the meeting notes")
+            case 92: hud.caption("Please send them")
+            case 110:
+                hud.transcribing()
+                original.transcribing()
+            default: break
+            }
+            let now = start + Double(frame) / 60
+            hud.drawFrame(at: now)
+            original.drawFrame(at: now)
+            if frame == 90 {
+                #expect(hud.surface.accessibilityLabel() == "Listening, Please send the meeting notes")
+            }
+            guard hud.water.blobs == original.water.blobs, hud.surface.holdsText == original.surface.holdsText else {
+                Issue.record("Showing a word changed the water at frame \(frame)")
+                return
+            }
+        }
+        #expect(hud.surface.accessibilityLabel() == "Transcribing")
+    }
+
+    @Test(arguments: [false, true])
+    func aCaptionBelongsToOneHoldOnly(plain: Bool) {
+        let hud = StatusHUD(plain: plain)
+        defer { hud.panel.orderOut(nil) }
+        let frames = Frames()
+        hud.listen { 0.5 }
+        hud.caption("Send the notes")
+        frames.run(hud, seconds: 0.5)
+        #expect(hud.surface.accessibilityLabel() == "Listening, Send the notes")
+        hud.transcribing()
+        hud.caption("too late")
+        #expect(hud.surface.accessibilityLabel() == "Transcribing, Send the notes")
+        hud.listen { 0 }
+        #expect(hud.surface.accessibilityLabel() == "Listening")
+        hud.caption("different take")
+        hud.stopListening(transcribing: true)
+        #expect(hud.surface.accessibilityLabel() == "Transcribing")
+        hud.show("No speech heard", for: 5)
+        hud.caption("stale")
+        #expect(hud.surface.accessibilityLabel() == "No speech heard")
+    }
+
     /// What ending a hold does to each thing on the glass, while an earlier take
     /// is or isn't still being worked out. Nil means it stays as it was.
     @Test(arguments: [

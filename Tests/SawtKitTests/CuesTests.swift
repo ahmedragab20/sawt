@@ -115,6 +115,14 @@ private final class Senses: CueSpeaker {
         #expect(senses.leftOut.isEmpty)
     }
 
+    @Test func theListeningCueCanPlayWithoutErasingSpeech() {
+        let senses = Senses()
+        senses.player.play(.start, muteMicrophone: false)
+        #expect(senses.played == [.start])
+        #expect(senses.taps == [.levelChange])
+        #expect(senses.leftOut.isEmpty)
+    }
+
     @Test func hapticsOffStillSounds() {
         let senses = Senses()
         senses.hapticsOn = false

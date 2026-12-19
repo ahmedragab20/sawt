@@ -21,6 +21,8 @@ final class CorrectionWatch {
     /// Accessibility reads can wait on a slow app; they never hold up a dictation.
     private let reader = DispatchQueue(label: "sawt.learn", qos: .utility)
     private var watch: Watch?
+    /// Only the length and location, even when correction learning is off.
+    private var lastPaste: (element: AXUIElement?, selection: NSRange?, count: Int)?
     private var appSwitch: NSObjectProtocol?
 
     init(settings: AppSettings) {
@@ -34,47 +36,69 @@ final class CorrectionWatch {
     }
 
     /// Pastes `text`, and watches the field it lands in if learning is on.
-    func paste(_ text: String) {
-        // Read before this paste changes the field.
-        check(readingNow: true)
-        guard settings.learnsCorrections, let field = ScreenReader.focusedField() else {
-            Paster.paste(text)
-            return
+    func paste(_ text: String, into destination: PasteDestination) async -> Bool {
+        let learn = settings.learnsCorrections
+        let joinProse = settings.usesScreenContext
+        let advance = lastPaste.flatMap { last in
+            last.element == destination.element && last.selection == destination.selection ? last.count : nil
         }
-        let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        Paster.paste(text)
-        watch = Watch(field: field, pasted: text, app: app, at: Date())
+        let (current, field) = await Task.detached(priority: .userInitiated) { () -> (PasteDestination?, FieldState?) in
+            guard let current = ScreenReader.destination(pid: destination.pid),
+                  destination.permits(current, previousInsertion: advance) else {
+                return (nil, nil)
+            }
+            return (current, learn || joinProse ? ScreenReader.field(at: current) : nil)
+        }.value
+        guard let current else { return false }
+        // A previous hold may have pasted while this one was recording.
+        // Use the field we just read, before this paste changes it.
+        if let field {
+            check(using: field)
+        } else {
+            // A later read could mistake Sawt's next insertion for a user edit.
+            watch = nil
+            lastPaste = nil
+        }
+        var insertion = text
+        if joinProse, let field, let selection = current.selection {
+            insertion = DictationContext(field: field.value, range: selection).insertion(text)
+        }
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier == destination.pid,
+              Paster.paste(insertion, pid: destination.pid)
+        else { return false }
+        lastPaste = (current.element, current.selection, insertion.utf16.count)
+        if settings.learnsCorrections, let field {
+            watch = Watch(field: field, pasted: insertion, app: front.bundleIdentifier, at: Date())
+        }
+        return true
     }
 
     /// Learns from what became of the last paste, then stops watching it.
-    /// The field is read off the main thread unless `readingNow`.
-    func check(readingNow: Bool = false) {
+    func check(using field: FieldState? = nil) {
+        lastPaste = nil
         guard let watch else { return }
         self.watch = nil
         guard settings.learnsCorrections, Date().timeIntervalSince(watch.at) < Self.maxAge else { return }
-        if readingNow {
-            learn(from: watch, now: ScreenReader.value(of: watch.field.element))
-            return
-        }
         reader.async {
-            let now = ScreenReader.value(of: watch.field.element)
+            let now = field?.element == watch.field.element ? field?.value : ScreenReader.value(of: watch.field.element)
+            guard let now, let edited = EditedRegion.find(
+                before: watch.field.value, selection: watch.field.selection, pasted: watch.pasted, now: now
+            ), edited != watch.pasted else { return }
+            let fixes = LearnedRules.corrections(pasted: watch.pasted, edited: edited)
+            guard !fixes.isEmpty else { return }
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self.learn(from: watch, now: now) }
+                MainActor.assumeIsolated { self.learn(fixes, app: watch.app) }
             }
         }
     }
 
-    private func learn(from watch: Watch, now: String?) {
-        guard let now,
-              let edited = EditedRegion.find(
-                  before: watch.field.value, selection: watch.field.selection, pasted: watch.pasted, now: now
-              ),
-              edited != watch.pasted
-        else { return }
-        for fix in LearnedRules.corrections(pasted: watch.pasted, edited: edited) {
+    private func learn(_ fixes: [(heard: String, meant: String)], app: String?) {
+        guard settings.learnsCorrections else { return }
+        for fix in fixes {
             do {
                 try LearnedRules.record(
-                    heard: fix.heard, meant: fix.meant, app: watch.app, realWord: Self.isRealWord(fix.heard)
+                    heard: fix.heard, meant: fix.meant, app: app, realWord: Self.isRealWord(fix.heard)
                 )
             } catch {
                 Self.log.error("a learned word wasn't saved: \(error.localizedDescription)")

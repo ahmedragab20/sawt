@@ -11,8 +11,8 @@ final class Opening {
     let picture: Frame
     private let icon: CGImage
     private let iconBody: CGRect
-    private let wordmark = TextLine("sawt", size: 156, weight: .semibold, color: color(0xF3F5F4), tracking: -4)
-    private let subline = TextLine("Local voice dictation for macOS.", size: 34, color: color(Palette.rain))
+    private let wordmark = TextLine("sawt", size: 156, weight: .semibold, color: color(Palette.pane), tracking: -4)
+    private let subline = TextLine("Local voice dictation for macOS.", size: 34, color: color(Palette.mist))
     private let wordmarkOrigin: CGPoint
     lazy var fog = FogPlanes(scale: picture.scale)
     let loopLength = pathLength(SadMark.loopPath)
@@ -52,12 +52,17 @@ final class Opening {
         ctx.setAlpha(CGFloat(e * (1 - gone)))
         let glow = CGPoint(x: Stage.width / 2, y: 520)
         ctx.drawRadialGradient(
-            gradient([(0, color(0x14566B, 0.32)), (1, color(0x14566B, 0))]),
+            gradient([(0, color(Palette.glow, 0.32)), (1, color(Palette.glow, 0))]),
             startCenter: glow, startRadius: 0, endCenter: glow, endRadius: 900, options: []
         )
         ctx.restoreGState()
 
-        if t < shrinkEnd + 0.1 {
+        // Fade the picture underneath as the translucent icon takes over.
+        let transition = Ease.smooth(Ease.span(t, shrinkEnd - 0.12, 0.2))
+        if transition < 1 {
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(1 - transition))
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             drawGlass(t, shrink: e)
             let s = CGFloat(exp(log(Double(Self.iconSide / Self.body.width)) * e))
             let center = CGPoint(x: mix(Stage.center.x, iconBody.midX, e), y: mix(Stage.center.y, iconBody.midY, e))
@@ -70,7 +75,7 @@ final class Opening {
             if e > 0 {
                 ctx.saveGState()
                 ctx.setShadow(offset: CGSize(width: 0, height: -14 * e), blur: 40 * e, color: color(0x000000, 0.45))
-                ctx.setFillColor(color(0x14566B))
+                ctx.setFillColor(color(Palette.glow))
                 ctx.addPath(shape)
                 ctx.fillPath()
                 ctx.restoreGState()
@@ -80,10 +85,11 @@ final class Opening {
             ctx.clip()
             drawImage(picture.ctx.makeImage()!, in: screen(Stage.bounds), ctx: ctx)
             ctx.restoreGState()
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
         }
 
-        // The real icon takes over as the glass reaches its size.
-        let handoff = Ease.smooth(Ease.span(t, shrinkEnd - 0.12, 0.2)) * (1 - Ease.smooth(gone))
+        let handoff = transition * (1 - Ease.smooth(gone))
         if handoff > 0 {
             let pad = Self.iconSide * 100 / 824
             drawImage(icon, in: iconBody.insetBy(dx: -pad, dy: -pad), ctx: ctx, alpha: CGFloat(handoff))
@@ -106,7 +112,7 @@ final class Opening {
         let area = mix(Stage.bounds, Self.body, e)
         ctx.saveGState()
         ctx.setAlpha(CGFloat(Ease.smooth(e * 1.5)))
-        ctx.drawLinearGradient(Palette.dusk, start: CGPoint(x: 0, y: area.minY), end: CGPoint(x: 0, y: area.maxY), options: [])
+        ctx.drawLinearGradient(Palette.graphite, start: CGPoint(x: 0, y: area.minY), end: CGPoint(x: 0, y: area.maxY), options: [])
         ctx.restoreGState()
 
         if t > Timeline.fogStart { drawFog(t, area: area) }

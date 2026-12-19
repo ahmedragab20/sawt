@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import os
+import SawtKit
 import ScreenCaptureKit
 import Vision
 
@@ -12,26 +13,13 @@ struct FieldState: @unchecked Sendable {
     let selection: NSRange
 }
 
-/// What is on screen where a dictation lands.
-struct ScreenSnapshot: Sendable {
-    /// Bundle identifier of the frontmost app.
-    var app: String?
-    /// Text around the cursor, with the window title; empty if none could be read.
-    var text = ""
-}
-
 /// Reads the text where a dictation lands: the focused field through
 /// Accessibility, or, if the user allowed it, the focused window's pixels with
 /// on-device text recognition. Nothing read here is stored.
 enum ScreenReader {
     /// How long one Accessibility call may wait on the target app, so a hung app
-    /// can't stall a dictation. Set on the system-wide element, it is also the
-    /// default for every element sawt reads.
-    private static let axTimeout: Float = 0.25
-    /// Text kept before and after the cursor. Terminals expose their whole
-    /// scrollback; the part near the cursor is what is on screen.
-    private static let textBefore = 4000
-    private static let textAfter = 1000
+    /// can't stall a dictation.
+    private static let axTimeout: Float = 0.12
     /// Recognized text kept, from the bottom of the window, where a prompt usually is.
     private static let recognizedLimit = 8000
     /// The long side of the captured window, in pixels. More costs time, not accuracy.
@@ -39,31 +27,34 @@ enum ScreenReader {
     /// Read with `log show --last 10m --predicate 'subsystem == "dev.sawt.app"'`.
     private static let log = Logger(subsystem: "dev.sawt.app", category: "timing")
 
-    /// The focused text field in the frontmost app, or nil if there is none,
-    /// it can't be read, or it is a password field. Blocks briefly.
-    static func focusedField() -> FieldState? {
-        guard AXIsProcessTrusted() else { return nil }
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, axTimeout)
-        guard let element = element(kAXFocusedUIElementAttribute, of: system) else { return nil }
-        AXUIElementSetMessagingTimeout(element, axTimeout)
-        guard !isSecure(element), let value = value(of: element) else { return nil }
-        let selection = selectedRange(of: element) ?? NSRange(location: value.utf16.count, length: 0)
+    /// Bind both the read and the eventual paste to the frontmost process at
+    /// key down. Never substitute the app that happens to be frontmost later.
+    static func destination(pid: pid_t) -> PasteDestination? {
+        guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            return nil
+        }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, axTimeout)
+        let window = element(kAXFocusedWindowAttribute, of: app)
+        let field = element(kAXFocusedUIElementAttribute, of: app)
+        if let field { AXUIElementSetMessagingTimeout(field, axTimeout) }
+        let secure = field.map(isSecure) ?? false
+        return PasteDestination(
+            pid: pid, window: window, element: field, secure: secure,
+            selection: secure ? nil : field.flatMap(selectedRange)
+        )
+    }
+
+    static func field(at destination: PasteDestination) -> FieldState? {
+        guard !destination.secure, let element = destination.element, let value = value(of: element) else { return nil }
+        let selection = destination.selection ?? NSRange(location: value.utf16.count, length: 0)
         return FieldState(element: element, value: value, selection: selection)
     }
 
-    /// What `element` holds now, or nil if it can no longer be read.
+    /// Recheck security even for an element retained by the correction watcher.
     static func value(of element: AXUIElement) -> String? {
-        attribute(kAXValueAttribute, of: element) as? String
-    }
-
-    /// The text where a dictation lands. Recognizes the focused window's text
-    /// only if `allowOCR`, Accessibility gave none, and Screen Recording is allowed.
-    static func snapshot(allowOCR: Bool) async -> ScreenSnapshot {
-        // Accessibility and recognition both block; keep them off the caller's actor.
-        await Task.detached(priority: .userInitiated) {
-            await read(allowOCR: allowOCR)
-        }.value
+        guard !isSecure(element) else { return nil }
+        return attribute(kAXValueAttribute, of: element) as? String
     }
 
     /// True if Screen Recording is allowed for sawt.
@@ -79,47 +70,88 @@ enum ScreenReader {
 
     // MARK: - Snapshot
 
-    private static func read(allowOCR: Bool) async -> ScreenSnapshot {
+    /// Called off the main thread. A password field must not fall through
+    /// to reading the rest of the window, including its pixels.
+    static func snapshot(
+        at target: PasteDestination, allowOCR: Bool, partial: @Sendable (DictationContext) -> Void
+    ) async -> DictationContext {
+        var context = DictationContext()
+        guard !target.secure else { return context }
         let start = Date()
-        let front = NSWorkspace.shared.frontmostApplication
-        let pid = front?.processIdentifier
-        var snapshot = ScreenSnapshot(app: front?.bundleIdentifier)
-
-        let title = pid.flatMap(windowTitle(pid:))
-        var body = focusedField().map(textAroundCursor) ?? ""
-        var source = "accessibility"
-        // Terminals and many Electron apps expose nothing; their pixels still show the text.
-        if body.isEmpty, allowOCR, let pid, canCaptureScreen {
-            body = await recognizeWindowText(pid: pid)
-            source = "recognition"
+        if let field = field(at: target) {
+            context = DictationContext(field: field.value, range: field.selection)
+            partial(context)
         }
-
-        snapshot.text = [title ?? "", body].filter { !$0.isEmpty }.joined(separator: "\n")
+        if let window = target.window {
+            AXUIElementSetMessagingTimeout(window, axTimeout)
+            context.title = String((attribute(kAXTitleAttribute, of: window) as? String ?? "").prefix(300))
+            if context.needsWindowText {
+                partial(context)
+                context.visible = visibleText(in: window, excluding: target.element)
+            }
+        }
+        var source = "accessibility"
+        if allowOCR, context.needsWindowText, context.visible.count < 160, canCaptureScreen,
+           let current = destination(pid: target.pid), target.permits(current) {
+            partial(context)
+            let text = await recognizeWindowText(pid: target.pid, title: context.title)
+            if !text.isEmpty {
+                context.visible = text
+                source = "recognition"
+            }
+        }
         let ms = Int(Date().timeIntervalSince(start) * 1000)
-        log.debug("screen \(source, privacy: .public): \(snapshot.text.utf16.count) units in \(ms) ms")
-        return snapshot
+        log.debug("screen \(source, privacy: .public): \(context.screen.utf16.count) units in \(ms) ms")
+        return context
     }
 
-    /// The field's text near the cursor, cut at whole characters.
-    private static func textAroundCursor(_ field: FieldState) -> String {
-        let text = field.value as NSString
-        let cursor = min(max(field.selection.location, 0), text.length)
-        let lower = max(cursor - textBefore, 0)
-        let upper = min(cursor + textAfter, text.length)
-        let range = text.rangeOfComposedCharacterSequences(for: NSRange(location: lower, length: upper - lower))
-        return text.substring(with: range)
+    /// A chat's composer is often empty. Look for nearby visible labels in
+    /// the same window, without reading other inputs or walking a whole page.
+    private static func visibleText(in window: AXUIElement, excluding field: AXUIElement?) -> String {
+        guard let bounds = frame(of: window) else { return "" }
+        let deadline = ContinuousClock.now + .milliseconds(100)
+        var remaining = 100
+        var lines: [(CGFloat, String)] = []
+        func visit(_ node: AXUIElement, depth: Int) {
+            guard remaining > 0, depth < 14, ContinuousClock.now < deadline, node != field else { return }
+            remaining -= 1
+            AXUIElementSetMessagingTimeout(node, axTimeout)
+            let role = attribute(kAXRoleAttribute, of: node) as? String
+            if role == kAXStaticTextRole {
+                guard let rect = frame(of: node), rect.intersects(bounds),
+                      let value = attribute(kAXValueAttribute, of: node) as? String,
+                      !value.isEmpty
+                else { return }
+                lines.append((rect.minY, String(value.suffix(1000))))
+                return
+            }
+            guard let role, [kAXWindowRole, kAXGroupRole, kAXScrollAreaRole, kAXListRole, kAXRowRole,
+                             kAXTableRole, kAXSplitGroupRole, "AXWebArea", "AXSection"].contains(role)
+            else { return }
+            let children = attribute(kAXVisibleChildrenAttribute, of: node)
+                ?? attribute(kAXChildrenAttribute, of: node)
+            guard let children = children as? [AXUIElement] else { return }
+            for child in children.suffix(remaining).reversed() {
+                visit(child, depth: depth + 1)
+                if remaining == 0 || ContinuousClock.now >= deadline { break }
+            }
+        }
+        visit(window, depth: 0)
+        let text = lines.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: "\n")
+        return String(text.suffix(2500))
     }
 
-    /// Title of the app's focused window, or nil if it has none or can't be read.
-    private static func windowTitle(pid: pid_t) -> String? {
-        guard AXIsProcessTrusted() else { return nil }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, axTimeout)
-        guard let window = element(kAXFocusedWindowAttribute, of: app) else { return nil }
-        AXUIElementSetMessagingTimeout(window, axTimeout)
-        guard let title = attribute(kAXTitleAttribute, of: window) as? String else { return nil }
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+    private static func frame(of element: AXUIElement) -> CGRect? {
+        guard let position = attribute(kAXPositionAttribute, of: element),
+              let size = attribute(kAXSizeAttribute, of: element),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+        else { return nil }
+        var point = CGPoint.zero
+        var dimensions = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              AXValueGetValue(size as! AXValue, .cgSize, &dimensions)
+        else { return nil }
+        return CGRect(origin: point, size: dimensions)
     }
 
     // MARK: - Accessibility
@@ -152,6 +184,8 @@ enum ScreenReader {
         let axValue = value as! AXValue
         var range = CFRange()
         guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range) else { return nil }
+        guard range.location >= 0, range.location != NSNotFound, range.length >= 0,
+              range.length <= Int.max - range.location else { return nil }
         return NSRange(location: range.location, length: range.length)
     }
 
@@ -159,12 +193,13 @@ enum ScreenReader {
 
     /// Text in the app's frontmost window, read from its pixels, or "" on any
     /// failure. The image lives only inside this call.
-    private static func recognizeWindowText(pid: pid_t) async -> String {
+    private static func recognizeWindowText(pid: pid_t, title: String) async -> String {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             // Windows come front to back; layer 0 skips menus, panels and overlays.
             guard let window = content.windows.first(where: {
                 $0.owningApplication?.processID == pid && $0.windowLayer == 0 && $0.isOnScreen
+                    && (title.isEmpty || $0.title == title)
             }) else { return "" }
 
             let filter = SCContentFilter(desktopIndependentWindow: window)

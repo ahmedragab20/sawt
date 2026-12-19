@@ -8,7 +8,8 @@
 Local voice dictation for macOS. Hold Option, speak, release, and the text lands in the app you are using.
 
 - Your voice stays on your Mac. The only network use is downloading models, each checked against a pinned SHA-256.
-- Choose from seven speech models, including ones for Arabic and other languages. Switch at any time.
+- Choose from nine speech models, compare them on your own voice, and switch at any time.
+- Check names and spellings against the current window. An optional second pass uses Apple Intelligence on this Mac.
 - Works in any app that accepts paste.
 
 Windows and Linux are planned. See [PLAN.md](PLAN.md).
@@ -48,32 +49,73 @@ off and on doesn't update it. Run `tccutil reset Accessibility dev.sawt.app`, op
 
 ## Use
 
-1. Open sawt. A waveform icon appears in the menu bar.
+1. Open sawt. Look for the ص mark in the menu bar.
 2. Allow the microphone and Accessibility when asked.
 3. Pick a model in **Manage Models…** if you don't have one yet. The first download also fetches the silence model.
 4. Click into any text field, hold Option, speak, and release.
 
-A quick tap of Option does nothing, and shortcuts such as ⌥← keep working: the microphone turns on only once you've held
-Option for a moment, when the water appears, so start speaking then. Press another key during a hold to cancel it.
+A quick tap of Option does nothing. After a 160 ms hold, sawt starts opening the microphone. Start speaking when
+the water appears. Pressing another key cancels a hold, so shortcuts such as ⌥← still work.
 
-Water on the glass near the bottom of the screen shows what's happening. It moves with your voice while you hold Option,
-gathers into a bead while the text is worked out, and runs down the glass when it's done. Like a drop on a window, it has
-no colour of its own and bends what's behind it, other apps included, with no Screen Recording permission. It relies on
-private system layers, so a macOS without them gets frost, which blurs what's behind it but can't bend it. Reduce
-Transparency gets frost too, the next time sawt starts, and Reduce Motion holds the water still.
+**Live Words** is on by default. The water near the bottom of the screen moves with your voice.
+Up to five words appear in the centre, with the newest in focus. Your local speech model updates the
+line in short bursts, so guesses can change. Release Option to finish the full recording and paste once.
+The water gathers into a bead while sawt finishes, then runs down the glass.
+
+Choose **Preview Live Words** from the menu for a silent example without using the microphone. Turn off
+**Live Words** to keep just the moving water. The glass bends what's behind it without Screen Recording
+permission. On systems without the private glass layers, or with Reduce Transparency on at launch, sawt
+uses frost. Reduce Motion holds the water still and shows each update at once.
 
 You also hear each moment as a drop of water: one when the microphone turns on, a smaller droplet when it closes, a
 drop and a lighter rebound when the text lands, a slow, low one for a cancel or silence, and three falling drops when
-something's wrong. With a finger
-resting on a Force Touch trackpad, you feel each one as well. sawt never records its own sounds. Turn off **Sound
-Effects** or **Haptic Feedback** in the menu to stop either.
+something's wrong. With a finger resting on a Force Touch trackpad, you feel each one as well. The microphone stays
+live through the start sound so you can speak as soon as the water appears. Turn off **Sound Effects** or
+**Haptic Feedback** under **Feedback** to stop either.
 
-sawt starts on the text while you are still holding Option: each time you pause, it transcribes what you have said so
-far, so little is left to do when you let go. The text is the same either way. A model you haven't used for five
-minutes gives part of its memory back and loads again, in a fraction of a second, with your next hold.
+Sawt prepares the final transcript during pauses and works through completed sections of long recordings
+while you speak, even with **Live Words** off. It reuses only matching audio with the same recognition
+settings. The model unloads after five idle minutes, or sooner if macOS needs memory. Your next hold reloads it.
 
 A cancelled download keeps what it fetched. **Manage Models…** shows how much, with **Resume** to continue from there and
 **Discard** to delete it.
+
+### Choosing a speech model
+
+**Cohere Transcribe 2 Nano** (528 MB) and **Cohere Transcribe 2** (2.35 GB) offer automatic language detection
+and a clean transcript mode. With **Apply Spoken Edits** enabled, they try to remove hesitations during speech
+recognition. The normal editing pass also checks the entire hold for restarts before fitting nearby spellings.
+Turn off **Apply Spoken Edits** to request verbatim speech. Other settings such as list formatting still apply.
+
+With at least two models installed, choose **Compare My Voice…** from the menu or **Manage Models…**. Click **Record a sample**, say a short
+message naturally, then click **Stop and compare**. Recording stops after 20 seconds. Leaving the window during
+recording discards the sample. Nothing is pasted. The models run one at a time on the same in-memory audio.
+Type your intended wording to count word errors and choose **Use** to switch. Try a few different messages.
+The reference is only used for scoring. This test excludes screen context, learned words, extra AI review,
+model loading time and paste time. Close the window to clear the comparison.
+
+### Review before pasting
+
+With **Use Screen Context** on, sawt checks nearby wording and visible spellings before pasting. For example,
+when "cache" is on screen, it can repair "cash invalidation" and leave "paid in cash" alone. It also checks
+spacing at the cursor. These checks run by default using context that arrives during recording and transcription.
+Slow window reads can miss a spelling, but they don't hold up transcription. Live Words also uses the
+context available at each update. Sawt uses the surrounding phrase to distinguish "ask Claude Code to
+review this" from "deploy our cloud code." When the wording is ambiguous, the active app or a visible
+tool name can help.
+
+**Extra AI Review (Slower)** under **Writing** is off by default. On supported Macs running macOS 26 or later, it gives Apple
+Intelligence up to two extra seconds to check English dictation on this Mac. The model suggests short edits.
+Sawt checks them against the draft, original wording and context. It rejects ambiguous edits, changed digits,
+negations and unsupported rewrites. It can still miss or misinterpret a word. The menu shows the last review
+outcome. If the model is unavailable, fails or runs out of time, sawt keeps the draft.
+
+Before pasting, sawt checks the frontmost process and the window, field and selection information the app
+exposes. It avoids known password fields. If the destination changes, use **Copy Last Dictation** in the
+menu, then paste where you want it. **Copy Original Transcript** recovers the speech model's version when
+it differs. When native cleanup is enabled, that version already includes the model's own edits.
+These two versions of the latest dictation stay in memory for five minutes or until replaced.
+Audio and screen captures are never saved.
 
 ## Spoken lists
 
@@ -94,26 +136,28 @@ like "number one", and "Here is my to-do list." stays as a line above the list. 
 
 The rules go only by these cues, so "I need milk, eggs, and bread" stays a sentence. Everything after a heading becomes
 part of the list. Two markers in order make a list even in ordinary speech, so an argument that goes "First, … Second, …"
-comes out numbered. Turn off **Format Spoken Lists** in the menu if that gets in your way.
+comes out numbered. Turn off **Format Spoken Lists** in **Writing** if that gets in your way.
 
 Lists are pasted as plain text, so they work in any app. Apps that read Markdown show them as real lists; others show
 the characters as written.
 
 ## Screen context and learning
 
-sawt reads the text field you're dictating into, so names on screen come out right. With `useState` or `PLAN.md` in
-the field, "use state" and "plan dot md" paste as `useState` and `PLAN.md`. A word is only ever swapped for a term
-that is on screen. This works with every model, after it has run; Whisper and Qwen3-ASR also get the terms before
-they transcribe. Turn off **Use Screen Context** in the menu to stop it.
+The **Context & Learning** submenu holds these controls. With **Use Screen Context** on, sawt reads the focused
+window title and the text around the cursor, keeping selected text separate. When a draft
+is short it also looks for visible text in the same window through Accessibility, such as the discussion above
+a reply box. With `useState`, `getUserById` or `PLAN.md` in view, "use state", "get user by ID" and "plan dot md"
+can take those spellings. This works with every speech model. Whisper and Qwen3-ASR also get the terms before
+they transcribe. Turn off **Use Screen Context** to stop reading this text for dictation and review.
 
-Terminals and some other apps share no text. **Read Screen Text** reads their window with on-device text recognition
-instead, only when the app shares none. It is off until you turn it on, and needs Screen Recording, which macOS asks
+Terminals and some other apps share little text. **Read Screen Text** uses on-device text recognition on the focused
+window when Accessibility has little context. It is off until you turn it on, and needs Screen Recording, which macOS asks
 for then.
 
 When you fix a word sawt got wrong, such as "salt" to "sawt", **Learn From Corrections** notices the next time you
 dictate or switch apps. After the same fix twice, sawt writes it your way. A fix to a real word, such as "salt", only
-applies in the app you made it in, or when its term is on screen. **Learned Words** lists what it has learned; choose
-one to forget it.
+applies in the app you made it in, or when its term is on screen. **Learned Words** lists what it has learned.
+Choose a word to forget it.
 
 Nothing read from the screen is stored. The only thing kept is the learned word pairs, in
 `~/Library/Application Support/sawt/rules.json`.
@@ -132,6 +176,9 @@ Correct yourself out loud and sawt pastes only what you meant. These cues work i
 | "Order 3 pizzas, make that 4." | `Order 4 pizzas.` |
 | "The budget is 500 dollars. Scratch that. The budget is 700 dollars." | `The budget is $700.` |
 | "I think, um, we should, uh, ship it on Friday." | `I think we should ship it on Friday.` |
+| "Please change the, um, change the default branch to main." | `Please change the default branch to main.` |
+| "I want you to… I want you to review the implementation." | `I want you to review the implementation.` |
+| "Set the timeout to five. Actually, fifteen seconds." | `Set the timeout to 15 seconds.` |
 | "Hi Sam, new paragraph. Thanks for the report. New line. See you soon." | `Hi Sam,`, a blank line, `Thanks for the report.`, `See you soon.` |
 
 Other cues: "wait, no", "actually no", "no, sorry", "or rather", "correction", and "strike that". A plain "No,"
@@ -145,7 +192,7 @@ one word.
 Each cue needs a pause after it, so "Please, no, wait for me", "I mean it", and "a new line of products" paste as said.
 "Delete that" is never a cue, because it is also an ordinary instruction: "Select the old logo. Delete that." Edits run
 before lists, so "Shopping list, milk, eggs, no wait, bread." pastes `- Milk` and `- Bread`. Turn off **Apply Spoken
-Edits** in the menu to paste exactly what the model heard.
+Edits** in **Writing** to keep the spoken cues. The other formatting and review settings still apply.
 
 `make test-real` proves this on speech: three macOS voices (American, British, and Australian) say each example to a
 file, each downloaded Parakeet model (Ultra and Unified English) transcribes it, and the test checks what would be
@@ -160,6 +207,7 @@ cargo run --release --bin sawt -- models
 cargo run --release --bin sawt -- models pull parakeet-ultra
 cargo run --release --bin sawt -- transcribe clip.wav --language en
 cargo run --release --bin sawt -- eval clips.jsonl --model parakeet-ultra --model whisper-large-v3-turbo
+cargo run --release --bin sawt -- eval clips.jsonl --dictation --model parakeet-unified-en --model cohere-transcribe-2.0-nano --model cohere-transcribe-2.0
 ```
 
 `transcribe` takes 16 kHz mono WAV. `eval` scores models on your own recordings, with one JSON object per line:
@@ -167,6 +215,12 @@ cargo run --release --bin sawt -- eval clips.jsonl --model parakeet-ultra --mode
 ```json
 {"audio": "clips/one.wav", "text": "what you said", "language": "en", "terms": ["names to check"]}
 ```
+
+By default, score the raw transcript against what you said. With `--dictation`, use the intended finished wording
+as `text`. This mode includes the model's clean style where available, spoken edits and lists. You can supply a
+`screen` string per clip to test contextual corrections. Omit `--model` to compare all installed models.
+Each row reports word error rate, term recall, speed, median and 95th percentile processing time. File reading,
+model loading, previews and paste are excluded. `transcribe` also accepts `--dictation`.
 
 ## Test
 
@@ -181,11 +235,22 @@ Set `SAWT_HOME=<folder>` to use another data folder, which keeps tests away from
 `build/Sawt.app/Contents/MacOS/Sawt --transcribe-file clip.wav` runs the app's own binary on a 16 kHz mono WAV, with no
 microphone or permissions.
 
-`log show --last 10m --predicate 'subsystem == "dev.sawt.app"'` shows how long the microphone took to turn on and how
-long each dictation took from letting go to the text. Only times are logged, never what was said.
+To replay a recognition error with your own example, pass one JSON object per line to the built app. The command
+prints the draft, final text, review outcome and elapsed milliseconds. It uses your learned rules and only the
+context you supply. It follows the app's extra review setting. Add `"extraReview":true` or `"extraReview":false`
+to compare modes without changing the setting. It never touches the microphone, other windows or clipboard.
 
-`build/Sawt.app/Contents/MacOS/Sawt --water-demo` plays the water's states over whatever is on screen, with their
-sounds and haptics, for about 17 seconds, with no microphone or model. Add `plain` to see the frost.
+```sh
+echo '{"text":"Fix the cash invalidation bug.","screen":"The Redis cache is stale."}' | build/Sawt.app/Contents/MacOS/Sawt --review
+```
+
+`log show --last 10m --predicate 'subsystem == "dev.sawt.app"'` shows how long the microphone took to turn on and how
+long each dictation took from letting go to the text. Diagnostics include timing, counts and review status. They
+exclude dictation and screen contents.
+
+`build/Sawt.app/Contents/MacOS/Sawt --water-demo` shows sample words, transcription and notices on screen
+with sounds and haptics for about 13 seconds, without using a microphone or model. Add `plain` to see the frost
+or `words` for just the silent Live Words example.
 
 ## How it's built
 

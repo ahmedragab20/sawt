@@ -1,6 +1,6 @@
+import Accelerate
 import AppKit
 import CoreGraphics
-import CoreImage
 import SwiftUI
 
 /// The sawt mark: the Arabic letter ص (Sād, first letter of صوت, "voice"),
@@ -120,24 +120,8 @@ public enum SadMark {
 
     private static var sRGB: CGColorSpace { CGColorSpace(name: CGColorSpace.sRGB)! }
 
-    private static func color(_ hex: UInt32, alpha: CGFloat = 1) -> CGColor {
-        CGColor(
-            colorSpace: sRGB,
-            components: [
-                CGFloat((hex >> 16) & 0xFF) / 255,
-                CGFloat((hex >> 8) & 0xFF) / 255,
-                CGFloat(hex & 0xFF) / 255,
-                alpha,
-            ]
-        )!
-    }
-
-    private static func gradient(_ stops: [(CGFloat, UInt32)]) -> CGGradient {
-        CGGradient(
-            colorsSpace: sRGB,
-            colors: stops.map { color($0.1) } as CFArray,
-            locations: stops.map(\.0)
-        )!
+    private static func grey(_ value: CGFloat, alpha: CGFloat = 1) -> CGColor {
+        CGColor(srgbRed: value, green: value, blue: value, alpha: alpha)
     }
 
     private static func bitmap(side: Int) -> CGContext {
@@ -156,8 +140,8 @@ public enum SadMark {
         RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect).cgPath
     }
 
-    /// Renders the icon: a dusk gradient body with a fog layer over it, wiped
-    /// away where the mark is, as if drawn with a finger on a fogged window.
+    /// A graphite mark traced in condensation on a clear pane. Small icons
+    /// keep the frost opaque to separate the mark from a busy background.
     /// The 120 canvas is the body; at 1024 px the body is 824 px at offset 100
     /// with corner radius 185.
     ///
@@ -172,24 +156,19 @@ public enum SadMark {
 
         let ctx = bitmap(side: pixels)
 
-        let dusk = gradient([(0, 0x0B2A45), (0.55, 0x14566B), (1, 0x2F8C8F)])
-        let top = CGPoint(x: 0, y: body.minY), bottom = CGPoint(x: 0, y: body.maxY)
-
         if pixels >= 64 {
             // The context is flipped, but shadow offsets live in base space (y up).
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -10 * k), blur: 20 * k, color: color(0x06141E, alpha: 0.28))
-            ctx.setFillColor(color(0x14566B))
+            // Keep the shadow's source outside the translucent body.
+            ctx.addRect(CGRect(x: 0, y: 0, width: pixels, height: pixels))
+            ctx.addPath(bodyPath)
+            ctx.clip(using: .evenOdd)
+            ctx.setShadow(offset: CGSize(width: 0, height: -10 * k), blur: 20 * k, color: grey(0, alpha: 0.26))
+            ctx.setFillColor(grey(0))
             ctx.addPath(bodyPath)
             ctx.fillPath()
             ctx.restoreGState()
         }
-
-        ctx.saveGState()
-        ctx.addPath(bodyPath)
-        ctx.clip()
-        ctx.drawLinearGradient(dusk, start: top, end: bottom, options: [])
-        ctx.restoreGState()
 
         if let fog = fogLayer(bodySide: Int((bodySide).rounded()), small: small) {
             ctx.saveGState()
@@ -203,28 +182,7 @@ public enum SadMark {
             ctx.restoreGState()
         }
 
-        if pixels >= 64 {
-            drawEdge(of: bodyPath, body: body, in: ctx, width: 5 * k)
-        }
-
         return ctx.makeImage()!
-    }
-
-    /// The glass's edge: light along the top, a little shade along the bottom.
-    private static func drawEdge(of shape: CGPath, body: CGRect, in ctx: CGContext, width: CGFloat) {
-        ctx.saveGState()
-        ctx.addPath(shape)
-        ctx.clip()
-        // Twice the width, because the half outside the body is clipped away.
-        ctx.addPath(shape.copy(strokingWithWidth: width * 2, lineCap: .butt, lineJoin: .round, miterLimit: 10))
-        ctx.clip()
-        let edge = CGGradient(
-            colorsSpace: sRGB,
-            colors: [color(0xFFFFFF, alpha: 0.9), color(0xFFFFFF, alpha: 0), color(0x0B2A45, alpha: 0.14)] as CFArray,
-            locations: [0, 0.45, 1]
-        )!
-        ctx.drawLinearGradient(edge, start: CGPoint(x: 0, y: body.minY), end: CGPoint(x: 0, y: body.maxY), options: [])
-        ctx.restoreGState()
     }
 
     /// Puts the mark where it sits on the icon's body, in canvas units:
@@ -235,7 +193,7 @@ public enum SadMark {
         ctx.scaleBy(x: placement, y: placement)
     }
 
-    /// Fog gradient, made transparent where the mark is. Large sizes also shade
+    /// Clear glass with an opaque mark. Large sizes also shade
     /// the wiped channel, darker under its top edge and lit along its bottom
     /// one, so it reads as cut into the fog, and put a glint on the drip.
     private static func fogLayer(bodySide: Int, small: Bool) -> CGImage? {
@@ -254,60 +212,65 @@ public enum SadMark {
             maskContext.addPath(dripPath)
             maskContext.fillPath()
         }
-        guard let maskImage = maskContext.makeImage() else { return nil }
-
-        let source = CIImage(cgImage: maskImage)
-        let renderer = CIContext()
-        /// The mask's red channel blurred by `sigma` and moved down by `drop`,
-        /// both in canvas units, one byte per pixel with row 0 on top.
-        func fogAmount(sigma: CGFloat, drop: CGFloat = 0) -> [UInt8]? {
-            // CIImage's y runs up, so a drop moves it by a negative y.
-            let moved = source.clampedToExtent()
-                .transformed(by: CGAffineTransform(translationX: 0, y: -drop * scale))
-                .applyingGaussianBlur(sigma: Double(sigma * scale))
-                .cropped(to: source.extent)
-            guard let image = renderer.createCGImage(moved, from: source.extent, format: .RGBA8, colorSpace: sRGB) else {
-                return nil
+        // Work on the bitmap directly. Core Image can fail to create its
+        // rendering context in a headless build, leaving only the shadow.
+        guard let data = maskContext.data else { return nil }
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        var mask = stride(from: 0, to: bodySide * bodySide * 4, by: 4).map { pixels[$0] }
+        func fogAmount(sigma: CGFloat) -> [UInt8] {
+            let deviation = Float(sigma * scale)
+            let radius = Int(ceil(3 * deviation))
+            let weights = (-radius...radius).map { exp(-0.5 * pow(Float($0) / deviation, 2)) }
+            let sum = weights.reduce(0, +)
+            let kernel = weights.map { $0 / sum }
+            let length = UInt32(kernel.count)
+            let size = vImagePixelCount(bodySide)
+            var blurred = [UInt8](repeating: 0, count: mask.count)
+            let result = mask.withUnsafeMutableBytes { input in
+                blurred.withUnsafeMutableBytes { output in
+                    var src = vImage_Buffer(data: input.baseAddress, height: size, width: size, rowBytes: bodySide)
+                    var dst = vImage_Buffer(data: output.baseAddress, height: size, width: size, rowBytes: bodySide)
+                    return vImageSepConvolve_Planar8(&src, &dst, nil, 0, 0, kernel, length, kernel, length,
+                                                     0, 0, vImage_Flags(kvImageEdgeExtend))
+                }
             }
-            var pixels = [UInt8](repeating: 0, count: bodySide * bodySide * 4)
-            pixels.withUnsafeMutableBytes { buffer in
-                let reader = CGContext(
-                    data: buffer.baseAddress, width: bodySide, height: bodySide, bitsPerComponent: 8,
-                    bytesPerRow: bodySide * 4, space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                )!
-                reader.draw(image, in: CGRect(x: 0, y: 0, width: bodySide, height: bodySide))
-            }
-            return stride(from: 0, to: pixels.count, by: 4).map { pixels[$0] }
+            return result == kvImageNoError ? blurred : mask
         }
 
-        // A finger leaves a clean edge in fog, softened only a little.
-        guard let fog = fogAmount(sigma: small ? 0.25 : 0.18) else { return nil }
-        // Fog from just above the channel and from just below it, less what's
-        // level with it, so only edges that face up or down get shade or light.
+        // Sample the same soft mask one canvas unit above and below the
+        // channel to shade just the edges facing the light.
+        let fog = fogAmount(sigma: small ? 0.25 : 0.18)
         let soft = small ? nil : fogAmount(sigma: 0.7)
-        let shade = small ? nil : fogAmount(sigma: 0.7, drop: 1)
-        let light = small ? nil : fogAmount(sigma: 0.7, drop: -1)
+        let step = Int(scale.rounded()) * bodySide
 
-        // Fog gradient, then multiply by the mask. Fog is opaque, so premultiplied
-        // channels scale uniformly with alpha. Shade and light only fall where the
-        // fog has gone, so the alphas never add up past 1.
+        // Keep a solid reflection along the top. The desk shows through the
+        // centre and the bottom picks up a little light from the rim.
+        let frost = CGGradient(
+            colorsSpace: sRGB,
+            colors: [
+                grey(1), grey(0.96), grey(1, alpha: small ? 1 : 0.66),
+                grey(0.87, alpha: small ? 1 : 0.52), grey(0.99, alpha: small ? 1 : 0.72),
+            ] as CFArray,
+            locations: [0, 0.11, 0.42, 0.84, 1]
+        )!
         let fogContext = bitmap(side: bodySide)
-        fogContext.drawLinearGradient(
-            gradient([(0, 0xF2F6F7), (1, 0xCCDAE0)]),
-            start: .zero, end: CGPoint(x: 0, y: CGFloat(bodySide)), options: []
-        )
+        fogContext.drawLinearGradient(frost, start: .zero, end: CGPoint(x: 0, y: CGFloat(bodySide)), options: [])
         guard let fogData = fogContext.data else { return nil }
         let fogPixels = fogData.assumingMemoryBound(to: UInt8.self)
         for i in 0 ..< bodySide * bodySide {
             let kept = Double(fog[i]) / 255
             let wiped = 1 - kept
             let level = Double(soft?[i] ?? 0)
-            let dark = wiped * max(Double(shade?[i] ?? 0) - level, 0) / 255 * 0.9
-            let lit = wiped * max(Double(light?[i] ?? 0) - level, 0) / 255 * 0.35
-            for c in 0 ..< 3 {
-                fogPixels[i * 4 + c] = UInt8((Double(fogPixels[i * 4 + c]) * kept + 255 * lit).rounded())
-            }
-            fogPixels[i * 4 + 3] = UInt8((255 * (kept + dark + lit)).rounded())
+            let above = Double(soft?[max(0, i - step)] ?? 0)
+            let below = Double(soft?[min(fog.count - 1, i + step)] ?? 0)
+            let dark = wiped * max(above - level, 0) / 255 * 0.9
+            let lit = wiped * max(below - level, 0) / 255 * 0.35
+            // Premultiplied grey. Only the wiped channel has opaque ink.
+            let graphite = 22 + 65 * Double(i / bodySide) / Double(bodySide)
+            let ink = graphite * (wiped - dark - lit) + 255 * lit
+            let value = UInt8((Double(fogPixels[i * 4]) * kept + ink).rounded())
+            for c in 0 ..< 3 { fogPixels[i * 4 + c] = value }
+            fogPixels[i * 4 + 3] = UInt8((Double(fogPixels[i * 4 + 3]) * kept + 255 * wiped).rounded())
         }
 
         if !small {
@@ -318,7 +281,7 @@ public enum SadMark {
             fogContext.drawRadialGradient(
                 CGGradient(
                     colorsSpace: sRGB,
-                    colors: [color(0xFFFFFF, alpha: 0.75), color(0xFFFFFF, alpha: 0)] as CFArray,
+                    colors: [grey(1, alpha: 0.75), grey(1, alpha: 0)] as CFArray,
                     locations: [0, 1]
                 )!,
                 startCenter: glint, startRadius: 0, endCenter: glint, endRadius: 1.7, options: []

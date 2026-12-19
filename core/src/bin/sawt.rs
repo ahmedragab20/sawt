@@ -23,12 +23,15 @@ Options:
   --model <id>      Model to use; eval takes it more than once to compare
   --language <code> Language hint for transcribe, such as en or ar; eval reads it
                     from each clip
+  --dictation       Use native clean mode where supported, spoken edits,
+                    optional manifest screen context and list formatting
 ";
 
 struct Arguments {
     positional: Vec<String>,
     models: Vec<String>,
     language: Option<String>,
+    dictation: bool,
 }
 
 fn parse(arguments: impl Iterator<Item = String>) -> Option<Arguments> {
@@ -36,12 +39,14 @@ fn parse(arguments: impl Iterator<Item = String>) -> Option<Arguments> {
         positional: Vec::new(),
         models: Vec::new(),
         language: None,
+        dictation: false,
     };
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--model" => parsed.models.push(arguments.next()?),
             "--language" => parsed.language = Some(arguments.next()?),
+            "--dictation" => parsed.dictation = true,
             flag if flag.starts_with("--") => return None,
             _ => parsed.positional.push(argument),
         }
@@ -141,8 +146,13 @@ fn transcribe(clip: &Path, arguments: &Arguments) -> Result<()> {
     let store = Store::open_default()?;
     let id = arguments.models.first().unwrap_or(&catalog.default_model);
     let mut engine = load(&catalog, &store, id)?;
+    engine.set_clean(arguments.dictation);
     let outcome = engine.transcribe(&read_wav(clip)?, arguments.language.as_deref())?;
-    println!("{}", outcome.text);
+    if arguments.dictation {
+        println!("{}", eval::dictation_text(&outcome.text, &[], ""));
+    } else {
+        println!("{}", outcome.text);
+    }
     eprintln!(
         "{}: {:.1} s of audio in {:.0} ms ({:.0}x), {} chunk(s)",
         engine.model_id(),
@@ -176,12 +186,12 @@ fn evaluate(manifest: &Path, arguments: &Arguments) -> Result<()> {
     }
 
     println!(
-        "{:<34} {:>7} {:>8} {:>7} {:>7}",
-        "model", "clips", "WER", "terms", "speed"
+        "{:<34} {:>7} {:>8} {:>7} {:>7} {:>8} {:>8}",
+        "model", "clips", "WER", "terms", "speed", "median", "p95"
     );
     for id in models {
         let mut engine = load(&catalog, &store, id)?;
-        let report = eval::run(&mut engine, &clips, &mut |result| {
+        let report = eval::run(&mut engine, &clips, arguments.dictation, &mut |result| {
             if result.score.errors() > 0 {
                 eprintln!(
                     "  [{id}] {:.1}% {}",
@@ -197,13 +207,16 @@ fn evaluate(manifest: &Path, arguments: &Arguments) -> Result<()> {
         } else {
             format!("{}/{}", report.terms_found, report.terms_expected)
         };
+        let (median, p95) = report.latencies_ms();
         println!(
-            "{:<34} {:>7} {:>7.2}% {:>7} {:>6.0}x",
+            "{:<34} {:>7} {:>7.2}% {:>7} {:>6.0}x {:>6.0}ms {:>6.0}ms",
             id,
             report.clips,
             report.score.percent(),
             terms,
-            report.speed()
+            report.speed(),
+            median,
+            p95,
         );
     }
     Ok(())

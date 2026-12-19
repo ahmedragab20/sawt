@@ -5,13 +5,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use serde::Deserialize;
 
 use crate::audio::read_wav;
 use crate::engine::Engine;
 use crate::wer::{self, Score};
-use crate::{Error, Result};
+use crate::{Error, Result, context, edits, lists};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Clip {
@@ -22,6 +23,9 @@ pub struct Clip {
     /// Names and jargon that must come through correctly.
     #[serde(default)]
     pub terms: Vec<String>,
+    /// Nearby text for a reproducible dictation test, never read from the desktop.
+    #[serde(default)]
+    pub screen: String,
 }
 
 pub fn load_manifest(path: &Path) -> Result<Vec<Clip>> {
@@ -48,6 +52,7 @@ pub struct Report {
     pub terms_found: usize,
     pub audio_seconds: f64,
     pub compute_ms: f64,
+    times_ms: Vec<f64>,
 }
 
 impl Report {
@@ -63,7 +68,19 @@ impl Report {
             .count();
         self.audio_seconds += audio_seconds;
         self.compute_ms += compute_ms;
+        self.times_ms.push(compute_ms);
         score
+    }
+
+    /// Warm processing times, without file I/O, previews, scoring or pasting.
+    pub fn latencies_ms(&self) -> (f64, f64) {
+        let mut times = self.times_ms.clone();
+        if times.is_empty() {
+            return (0.0, 0.0);
+        }
+        times.sort_unstable_by(f64::total_cmp);
+        let median = (times[(times.len() - 1) / 2] + times[times.len() / 2]) / 2.0;
+        (median, times[(95 * times.len()).div_ceil(100) - 1])
     }
 
     /// Seconds of speech handled per second of compute.
@@ -83,15 +100,44 @@ pub struct ClipResult<'a> {
     pub score: Score,
 }
 
-pub fn run(engine: &mut Engine, clips: &[Clip], on_clip: &mut dyn FnMut(ClipResult<'_>)) -> Result<Report> {
+/// Replay the standard edits using only the supplied context. Exclude personal
+/// learned rules and optional AI review so the comparison is reproducible.
+pub fn dictation_text(text: &str, terms: &[String], screen: &str) -> String {
+    lists::format(&context::fit(&edits::apply(text), terms, screen))
+}
+
+pub fn run(
+    engine: &mut Engine,
+    clips: &[Clip],
+    dictation: bool,
+    on_clip: &mut dyn FnMut(ClipResult<'_>),
+) -> Result<Report> {
     let mut report = Report::default();
+    engine.set_clean(dictation);
     for clip in clips {
         let pcm = read_wav(&clip.audio)?;
+        let start = Instant::now();
+        let terms = if dictation {
+            context::terms(&clip.screen)
+        } else {
+            Vec::new()
+        };
+        engine.set_vocabulary(terms.clone());
         let outcome = engine.transcribe(&pcm, clip.language.as_deref())?;
-        let score = report.add(clip, &outcome.text, outcome.audio_seconds, outcome.compute_ms);
+        let transcript = if dictation {
+            dictation_text(&outcome.text, &terms, &clip.screen)
+        } else {
+            outcome.text
+        };
+        let score = report.add(
+            clip,
+            &transcript,
+            outcome.audio_seconds,
+            start.elapsed().as_secs_f64() * 1000.0,
+        );
         on_clip(ClipResult {
             clip,
-            transcript: outcome.text,
+            transcript,
             score,
         });
     }
@@ -137,6 +183,7 @@ mod tests {
             text: "send it to Sarah".to_owned(),
             language: None,
             terms: vec!["Sarah".to_owned(), "Friday".to_owned()],
+            screen: String::new(),
         };
         let mut report = Report::default();
         report.add(&clip, "send it to Sarah", 4.0, 100.0);
@@ -145,5 +192,16 @@ mod tests {
         assert_eq!(report.score.errors(), 2);
         assert_eq!((report.terms_found, report.terms_expected), (1, 4));
         assert_eq!(report.speed(), 20.0);
+        assert_eq!(report.latencies_ms(), (200.0, 300.0));
+    }
+
+    #[test]
+    fn dictation_scores_the_finished_text_with_only_the_supplied_context() {
+        let screen = "const [value, setValue] = useState(false)";
+        assert_eq!(
+            dictation_text("Um, call use state.", &context::terms(screen), screen),
+            "Call useState."
+        );
+        assert_eq!(dictation_text("Um, call use state.", &[], ""), "Call use state.");
     }
 }

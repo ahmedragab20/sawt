@@ -134,16 +134,19 @@ import Testing
         #expect(image.height == 256)
     }
 
-    @Test func largeIconIsFogWithDuskMarkAndTransparentCorners() {
+    @Test func largeIconHasClearGlassWithANeutralMarkAndTransparentCorners() {
         let icon = pixels(of: SadMark.appIcon(pixels: 1024, pointSize: 512))
 
         // Corner is outside the rounded body.
         #expect(icon.rgba(2, 2).a == 0)
 
-        // Canvas (10, 10) maps to px 100 + 10 * 824/120: far from the mark, pure fog.
+        // The upper reflection is solid, while the middle admits the desktop.
         let fog = icon.rgba(169, 169)
         #expect(fog.a == 255)
         #expect(fog.r > 0xE0 && fog.g > 0xE0 && fog.b > 0xE0)
+        let glass = icon.rgba(169, 512)
+        #expect((105...210).contains(glass.a))
+        #expect(glass.r == glass.g && glass.g == glass.b)
 
         // Loop top stroke at canvas (85, 30), after p' = 60 + 0.78 (p - 60) - 5 on y.
         let x = 100 + Int((60 + 0.78 * 25) * 824 / 120)
@@ -151,6 +154,7 @@ import Testing
         let ink = icon.rgba(x, y)
         #expect(ink.a == 255)
         #expect(ink.r < 0x40 && ink.g < 0x80 && ink.b < 0x90)
+        #expect(ink.r == ink.g && ink.g == ink.b)
     }
 
     @Test func largeIconShadesTheTopOfTheWipedChannel() {

@@ -11,6 +11,10 @@ the shorter wait after release, and parking an unused model.
 2026-11-15: phase 3a built. Screen context and learning from fixes pass their tests; both still need a hands-on test,
 including whether Rex and other terminals share their text with Accessibility.
 
+2026-12-19 update. English dictation checks coding prompts and everyday messages locally. Waiting for a second
+model on every hold made dictation too slow, so that step is now optional. Retest the faster path with a real
+microphone in the target apps.
+
 ## Requirements
 
 - Local-only: speech never leaves the machine.
@@ -24,7 +28,7 @@ including whether Rex and other terminals share their text with Accessibility.
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Fork or build | Build fresh | Hex (MIT) carries meetings, OpenCode, and annotate features. Its window is custom-drawn (Rune), not AppKit, and it takes no outside PRs. |
-| Engine | `transcribe.cpp` through the `transcribe-cpp` crate (0.4.1) | MIT. One API over 16 model families. Metal, Vulkan, CUDA, ROCm, and CPU. |
+| Engine | `transcribe.cpp` through the `transcribe-cpp` crate (0.6.0) | MIT. Metal, Vulkan, CUDA, ROCm, and CPU. |
 | Model format | GGUF from Hugging Face | Pre-built for every supported model, and published with WER checks. |
 | Shared code | Rust core with a C ABI | Same core on every OS. roto already uses this pattern (`native/fff-bridge`, `Sources/CFFFBridge`). |
 | macOS shell | Swift, AppKit, SwiftUI, built with SwiftPM | Matches roto. Works without Xcode. |
@@ -46,8 +50,34 @@ macOS shell (Swift)   Windows shell     Linux shell
               silence trimming (Silero VAD)
               transcription (transcribe-cpp)
               vocabulary and corrections
+              validation of proposed spelling changes
               WER evaluation (shared CLI)
 ```
+
+## Dictation review
+
+Keep the current audio engine and model picker. Parakeet can recognize the audio quickly but has no vocabulary
+input in this build. Even perfect recognition of "Jason" can turn into "JSON" if a screen match overrides the
+speaker. The app needs an independent check after recognition, and a way to recover the original words.
+
+1. Start opening the microphone after 160 ms of holding Option. Read the target app, window and focused field.
+   Use bounded visible text when the field is short. Pixel recognition still requires explicit opt-in. Use the
+   available context without waiting for a window scan after release.
+2. Apply spoken corrections and learned words. Check proposed spellings against the immediate phrase and the
+   screen. Preserve ordinary prose when technical names would change the meaning.
+3. Only when **Extra AI Review (Slower)** is enabled, prepare Apple's
+   [on-device system model](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel)
+   during the hold. Accept only short edits that pass the Rust checks. A failed or late review leaves the
+   draft intact. The two-second limit covers this optional step. In either mode, format lists, verify the
+   destination and check spacing just before pasting. Keep the result and original in memory for five minutes.
+4. For quality checks use `Sawt --review` to replay recognition errors with fixed context. Compare accurate names,
+   accidental substitutions, missing words and time to insertion. The existing `sawt eval` measures the speech
+   model alone and counts some good formatting, such as "dot M D" becoming ".md", as errors.
+
+In a synthetic immediate-start check, muting the first 139 ms dropped the first word in 5 of 12 English clips.
+Mixing the start sound into the same clips preserved all 12 Parakeet Unified transcripts. Both installed Parakeet
+models returned empty text for the tone alone. This checks the mute decision. It cannot establish accuracy on
+the user's microphone or replace recordings from the user.
 
 ## Accuracy
 
@@ -64,6 +94,8 @@ Published error rates, all Q8 quantization. Only compare figures in the same col
 | --- | --- | --- | --- | --- |
 | Cohere Transcribe | 2.41 GB | 1.27% | not checked | not checked |
 | Cohere Transcribe Arabic | 2.41 GB | 1.34% | 4.88% | 11.06% |
+| [Cohere Transcribe 2](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) | 2.35 GB | 1.37% | not checked | not checked |
+| [Cohere Transcribe 2 Nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) | 0.53 GB | 1.59% | not checked | not checked |
 | Parakeet Unified English | 0.73 GB | 1.60% (dataset unconfirmed) | n/a | n/a |
 | Qwen3-ASR 1.7B | 2.19 GB | 1.62% | 3.23% | 14.91% |
 | Parakeet Ultra | 0.74 GB | 1.80% | not checked | n/a |
@@ -101,9 +133,9 @@ Measured on this M1 Pro (16 GB, Metal, Q8), on clips from macOS `say`:
 
 Known limits:
 
-- Parakeet vocabulary biasing is not in `transcribe-cpp` 0.4.1. Hex carries it in its own fork.
-- Cohere models take no vocabulary, so only text corrections apply to them.
-- Cohere needs a language hint and has no auto-detect.
+- The engine checks vocabulary and transcript style support when it loads a model.
+- Cohere models use screen context after decoding. First-generation Cohere models need a language hint.
+  Cohere Transcribe 2 and Nano support language detection and native clean transcripts.
 - Upstream docs list Qwen3-ASR 1.7B at 30 languages. Hex's notes say 52. The catalog uses the 30.
 - Parakeet Unified uses the NVIDIA Open Model License, so review it before distributing.
 
@@ -138,6 +170,7 @@ the spike in phase 6.
 | 2b | Water look | The pill is water that moves with your voice, the Models window is a sheet of glass with a pool of water under the model in use, and interrupted downloads offer Resume and Discard. | Built, judging by eye pending | |
 | 2c | Spoken edits | English corrections ("no wait", "sorry, I mean", "scratch that"), fillers, stammers, and "new line" paste as meant, and speech that only sounds like a cue pastes unchanged, proven on Parakeet Ultra and Unified transcripts of three macOS voices. | Built, real-audio tests pass, hands-on test pending | |
 | 3a | Screen context and learned fixes | Names in the focused field (or, opt-in, the window's recognized text) replace words that sound like them, Whisper and Qwen3-ASR get them as vocabulary, and a fix made twice to pasted text becomes a rule listed in the menu. | Built, tests pass, hands-on test pending | |
+| 3b | On-device review | English drafts checked against nearby text, bounded fallback, destination check and transcript recovery. | Built, hands-on test pending | |
 | 3 | Accuracy and learning | Recorded corpus of your voice, models ranked, default chosen, vocabulary added. Corrections become rules. Opt-in voice dataset works. | Not started | 2 days, plus 20 min recording |
 | 4 | Linux | Core tests pass in a Linux container, shell works on a real desktop. | Not started | 2 to 3 days |
 | 5 | Windows | Shell works on a real Windows PC. | Not started | 2 to 3 days |

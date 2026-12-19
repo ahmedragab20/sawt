@@ -123,6 +123,33 @@ fn previewed_while_recording(engine: &mut Engine, clip: &[f32], step: f64) {
 
 #[test]
 #[ignore = "needs a downloaded model"]
+fn live_words_arrive_mid_sentence_without_committing_a_guess() {
+    let mut engine = engine(DEFAULT_MODEL);
+    let clip = spoken("Please send the updated meeting notes to the team on Friday morning.");
+    let final_text = engine.transcribe(&clip, None).unwrap().text;
+    let middle = &clip[..clip.len() / 2];
+    let words = engine.caption(middle, None, false).unwrap();
+    assert!(words.to_lowercase().contains("send"), "heard: {words}");
+    assert!(!words.to_lowercase().contains("friday"));
+    let result = engine.transcribe(&clip, None).unwrap();
+    assert_eq!(result.text, final_text);
+    assert_eq!(result.previewed, 0);
+
+    assert_eq!(engine.caption(&silence(1.0), None, false).unwrap(), "");
+    engine.preview_stopper().cancel();
+    assert_eq!(engine.caption(middle, None, false).unwrap(), "");
+    engine.discard_previews();
+    let mut paused = clip.clone();
+    paused.extend(silence(0.6));
+    let words = engine.caption(&paused, None, true).unwrap();
+    assert!(words.to_lowercase().contains("friday"), "heard: {words}");
+    let result = engine.transcribe(&paused, None).unwrap();
+    assert_eq!(result.previewed, 1);
+    assert_eq!(result.text, words);
+}
+
+#[test]
+#[ignore = "needs a downloaded model"]
 fn a_pause_before_letting_go_leaves_nothing_to_transcribe() {
     let mut engine = engine(DEFAULT_MODEL);
     let mut clip = spoken("Let's meet at the office on Friday, and bring the signed contract with you.");
@@ -163,6 +190,45 @@ fn speech_after_a_preview_is_heard_too() {
 }
 
 #[test]
+#[ignore = "uses locally installed Cohere Transcribe 2 models and macOS speech"]
+fn cohere_resumes_after_a_pause_and_never_reuses_the_other_transcript_style() {
+    let catalog = Catalog::bundled();
+    let store = Store::open_default().unwrap();
+    for id in ["cohere-transcribe-2.0-nano", "cohere-transcribe-2.0"] {
+        if !store.is_installed(&catalog.model(id).unwrap().artifact) {
+            continue;
+        }
+        let mut engine = engine(id);
+        let mut clip = spoken_by(Some("Samantha"), "I want you to");
+        clip.extend(silence(0.8));
+        engine.set_clean(true);
+        engine.preview(&clip, None).unwrap();
+        clip.extend(spoken_by(Some("Samantha"), "I want you to review the implementation."));
+        clip.extend(silence(0.6));
+        let finished = engine.transcribe(&clip, None).unwrap();
+        assert_eq!(finished.previewed, 0, "{id} reused the unfinished take");
+        let text = sawt_core::edits::apply(&finished.text);
+        assert_eq!(
+            score("I want you to review the implementation.", &text).errors(),
+            0,
+            "{id}: {text}"
+        );
+
+        engine.preview(&clip, None).unwrap();
+        engine.set_clean(true);
+        let reused = engine.transcribe(&clip, None).unwrap();
+        assert_eq!(reused.previewed, 1, "{id}");
+        assert_eq!(reused.text, finished.text, "{id}");
+
+        engine.preview(&clip, None).unwrap();
+        engine.set_clean(false);
+        let verbatim = engine.transcribe(&clip, None).unwrap();
+        assert_eq!(verbatim.previewed, 0, "{id} reused clean text in verbatim mode");
+        assert_eq!(verbatim.text, engine.transcribe(&clip, None).unwrap().text, "{id}");
+    }
+}
+
+#[test]
 #[ignore = "needs a downloaded model"]
 fn long_speech_is_mostly_transcribed_while_it_is_recorded() {
     let mut engine = engine(DEFAULT_MODEL);
@@ -180,6 +246,31 @@ fn long_speech_is_mostly_transcribed_while_it_is_recorded() {
         "{:.0} ms without previews, {:.0} ms with",
         plain.compute_ms, outcome.compute_ms
     );
+}
+
+#[test]
+#[ignore = "needs a downloaded model"]
+fn a_checkpoint_reuses_only_closed_chunks_of_the_same_take() {
+    let mut engine = engine(DEFAULT_MODEL);
+    let mut clip = spoken(DICTATION);
+    clip.extend(silence(0.6));
+    let plain = engine.transcribe(&clip, None).unwrap();
+    assert!(plain.chunks >= 2);
+
+    // Even a gap in the last chunk is not final during continuous speech.
+    engine.checkpoint(&clip, None).unwrap();
+    let ready = engine.transcribe(&clip, None).unwrap();
+    assert_eq!(ready.previewed, plain.chunks - 1);
+    assert_eq!(ready.text, plain.text);
+
+    engine.checkpoint(&clip, None).unwrap();
+    engine.discard_previews();
+    assert_eq!(engine.transcribe(&clip, None).unwrap().previewed, 0);
+    engine.checkpoint(&clip, None).unwrap();
+    let different = spoken("This is a completely different recording.");
+    let next = engine.transcribe(&different, None).unwrap();
+    assert_eq!(next.previewed, 0);
+    assert_eq!(next.text, engine.transcribe(&different, None).unwrap().text);
 }
 
 #[test]

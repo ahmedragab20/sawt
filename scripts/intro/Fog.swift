@@ -94,10 +94,7 @@ extension Opening {
                     planes.grain.withUnsafeBufferPointer { grain in
                         DispatchQueue.concurrentPerform(iterations: h) { row in
                             let down: Float = min(max((Float(row) - top) / span, 0), 1)
-                            // Fog gradient, #F2F6F7 to #CCDAE0, in BGR order.
-                            let fogB: Float = 247 - 23 * down
-                            let fogG: Float = 246 - 28 * down
-                            let fogR: Float = 242 - 38 * down
+                            let frost: Float = 250 - 28 * down
                             let above = max(row - step, 0) * w, below = min(row + step, h - 1) * w
                             for col in 0 ..< w {
                                 let i = row * w + col
@@ -116,11 +113,10 @@ extension Opening {
                                 let alpha: Float = min(cover * (kept * tex + dark + lit), 1)
                                 let o = i * 4
                                 let back: Float = 1 - alpha
-                                let fogPart: Float = cover * kept * tex
-                                let glow: Float = cover * 255 * lit
-                                dst[o] = UInt8(min(Float(dst[o]) * back + fogB * fogPart + glow, 255))
-                                dst[o + 1] = UInt8(min(Float(dst[o + 1]) * back + fogG * fogPart + glow, 255))
-                                dst[o + 2] = UInt8(min(Float(dst[o + 2]) * back + fogR * fogPart + glow, 255))
+                                let light = cover * (frost * kept * tex + 255 * lit)
+                                for c in 0 ..< 3 {
+                                    dst[o + c] = UInt8(min(Float(dst[o + c]) * back + light, 255))
+                                }
                             }
                         }
                     }

@@ -38,15 +38,31 @@ char *sawt_engine_transcribe(SawtEngine *engine, const float *samples, size_t co
 // recording so far. The text comes out the same with or without this call. Same
 // thread as sawt_engine_transcribe.
 void sawt_engine_preview(SawtEngine *engine, const float *samples, size_t count, const char *language);
+// Same inputs as a preview, but leave the growing last chunk alone.
+void sawt_engine_checkpoint(SawtEngine *engine, const float *samples, size_t count, const char *language);
+
+// Provisional words for display. Pass recent audio while speaking and the
+// entire recording on a pause. Free the result with sawt_string_free.
+char *sawt_engine_caption(SawtEngine *engine, const float *samples, size_t count, const char *language, bool paused);
+// After cancelling a hold, clear its cache on the transcription thread.
+void sawt_engine_discard_previews(SawtEngine *engine);
 
 // Ends the preview that is running and skips the ones waiting, until the next
 // sawt_engine_transcribe. The one engine call that may come from any thread.
 void sawt_engine_stop_previews(const SawtEngine *engine);
 void sawt_engine_free(SawtEngine *engine);
 
+// Select native disfluency removal on models with a clean transcript style.
+// Same thread as sawt_engine_transcribe. Unsupported models ignore this.
+void sawt_engine_set_clean(SawtEngine *engine, bool clean);
+
+// Word edits ignoring punctuation and case, or -1 without a usable reference.
+int32_t sawt_word_errors(const char *reference, const char *text);
+
 // Tells a model that takes a vocabulary (Whisper, Qwen3-ASR) which terms to
 // expect: a JSON array of strings, most useful first, or NULL for none. Other
 // models ignore it. Same thread as sawt_engine_transcribe.
+bool sawt_engine_takes_vocabulary(const SawtEngine *engine);
 void sawt_engine_set_vocabulary(SawtEngine *engine, const char *terms_json);
 
 // Makes the edits spoken in English text: corrections ("no wait"), "scratch
@@ -66,6 +82,10 @@ char *sawt_context_terms(const char *context_json, char **error);
 // Applies learned rules, then puts terms on screen in place of words that
 // sound like them. Other text comes back unchanged.
 char *sawt_fit_context(const char *text, const char *context_json, char **error);
+
+// Only accept grounded spelling edits to the draft. edits_json contains
+// {"edits":[{"from":"cash","to":"cache"}]}. NULL means keep the draft.
+char *sawt_review(const char *draft, const char *speech, const char *screen, const char *edits_json);
 
 // The fixes between pasted text and what the field holds now that look like a
 // mishearing put right, as a JSON array of {heard, meant}.

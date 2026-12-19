@@ -32,10 +32,16 @@ func formattingLists(in text: String) -> String {
 
 /// Where a dictation lands. See `core/src/context.rs`.
 struct Surroundings: Encodable, Sendable {
-    /// Text on screen around where it lands; empty if unknown.
-    var screen = ""
+    var context = DictationContext()
     /// The bundle identifier of the app it lands in.
     var app: String?
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        var fields = ["screen": context.screen]
+        fields["app"] = app
+        try container.encode(fields)
+    }
 
     fileprivate var json: String {
         String(decoding: (try? JSONEncoder().encode(self)) ?? Data("{}".utf8), as: UTF8.self)
@@ -51,6 +57,53 @@ func contextTerms(_ around: Surroundings) -> [String] {
 /// Applies learned rules, then puts terms on screen in place of words that sound like them.
 func fittingContext(in text: String, _ around: Surroundings) -> String {
     sawt_fit_context(text, around.json, nil).map(takeString) ?? text
+}
+
+/// The same path for a hold and for a file replay. Spoken edits must happen
+/// before review so a correction can't bring a discarded sentence back.
+struct DictationDraft: Sendable {
+    let raw: String
+    let speech: String
+    let draft: String
+    let around: Surroundings
+
+    init(raw: String, around: Surroundings, appliesEdits: Bool) {
+        self.raw = raw
+        self.around = around
+        speech = appliesEdits ? applyingEdits(in: raw) : raw
+        draft = fittingContext(in: speech, around)
+    }
+
+    func finish(reviewer: LocalReview?, language: String?, formatsLists: Bool) async -> FinishedDictation {
+        var text = draft
+        let status: String
+        if let reviewer, !draft.isEmpty {
+            switch await reviewer.review(
+                speech: speech, draft: draft, language: language, app: around.app, context: around.context
+            ) {
+            case let .suggestions(json):
+                if let reviewed = sawt_review(draft, speech, around.context.screen, json).map(takeString) {
+                    text = reviewed
+                    status = text == draft ? "Review kept the draft" : "Review corrected the draft"
+                } else {
+                    status = "Invalid review · kept draft"
+                }
+            case .unavailable: status = "Review unavailable · kept draft"
+            case .timedOut: status = "Review timed out · kept draft"
+            case .failed: status = "Review failed · kept draft"
+            case .skipped: status = "Outside review limits · kept draft"
+            }
+        } else {
+            status = "Review skipped"
+        }
+        return FinishedDictation(raw: raw, text: formatsLists ? formattingLists(in: text) : text, review: status)
+    }
+}
+
+struct FinishedDictation: Sendable {
+    let raw: String
+    let text: String
+    let review: String
 }
 
 /// A fix learned from the user's corrections. See `core/src/learn.rs`.
@@ -182,8 +235,9 @@ final class SpeechEngine: @unchecked Sendable {
         return fresh
     }
 
-    func transcribe(_ samples: [Float], language: String?) throws -> String {
+    func transcribe(_ samples: [Float], language: String?, clean: Bool) throws -> String {
         let handle = try loaded()
+        sawt_engine_set_clean(handle, clean)
         var error: UnsafeMutablePointer<CChar>?
         let text = samples.withUnsafeBufferPointer { buffer in
             sawt_engine_transcribe(handle, buffer.baseAddress, buffer.count, language, &error)
@@ -194,20 +248,37 @@ final class SpeechEngine: @unchecked Sendable {
 
     /// Terms for a model that takes a vocabulary (Whisper, Qwen3-ASR); others
     /// ignore them. Same queue as `transcribe`.
-    func setVocabulary(_ terms: [String]) {
-        guard let handle = try? loaded() else { return }
-        let json = String(decoding: (try? JSONEncoder().encode(terms)) ?? Data("[]".utf8), as: UTF8.self)
+    func setVocabulary(_ terms: @autoclosure () -> [String]) {
+        guard let handle = try? loaded(), sawt_engine_takes_vocabulary(handle) else { return }
+        let json = String(decoding: (try? JSONEncoder().encode(terms())) ?? Data("[]".utf8), as: UTF8.self)
         sawt_engine_set_vocabulary(handle, json)
     }
 
     /// Transcribes ahead of time what is settled in a recording still being
     /// made, so `transcribe` has less left to do. `samples` is all of it so far.
     /// The text comes out the same with or without this.
-    func preview(_ samples: [Float], language: String?) {
+    func preview(_ samples: [Float], language: String?, clean: Bool, checkpoint: Bool = false) {
         guard let handle = try? loaded() else { return }
+        sawt_engine_set_clean(handle, clean)
         samples.withUnsafeBufferPointer { buffer in
-            sawt_engine_preview(handle, buffer.baseAddress, buffer.count, language)
+            if checkpoint {
+                sawt_engine_checkpoint(handle, buffer.baseAddress, buffer.count, language)
+            } else {
+                sawt_engine_preview(handle, buffer.baseAddress, buffer.count, language)
+            }
         }
+    }
+
+    func caption(_ samples: [Float], language: String?, clean: Bool, paused: Bool) -> String? {
+        guard let handle = try? loaded() else { return nil }
+        sawt_engine_set_clean(handle, clean)
+        return samples.withUnsafeBufferPointer { buffer in
+            sawt_engine_caption(handle, buffer.baseAddress, buffer.count, language, paused).map(takeString)
+        }
+    }
+
+    func discardPreviews() {
+        if let handle { sawt_engine_discard_previews(handle) }
     }
 
     /// Ends the preview that is running and skips the ones waiting, until the

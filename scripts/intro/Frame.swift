@@ -28,13 +28,12 @@ func gradient(_ stops: [(CGFloat, CGColor)]) -> CGGradient {
 
 /// The brand's colours, from assets/brand/README.md.
 enum Palette {
-    static let ink: UInt32 = 0x101619
-    static let teal: UInt32 = 0x0E6B72
-    static let rain: UInt32 = 0xA9CDD0
-    static let pane: UInt32 = 0xF3F5F4
-    static let night: UInt32 = 0x050F18
-    static var dusk: CGGradient { gradient([(0, color(0x0B2A45)), (0.55, color(0x14566B)), (1, color(0x2F8C8F))]) }
-    static var fog: CGGradient { gradient([(0, color(0xF2F6F7)), (1, color(0xCCDAE0))]) }
+    static let ink: UInt32 = 0x161616
+    static let mist: UInt32 = 0xD1D1D1
+    static let pane: UInt32 = 0xF5F5F5
+    static let night: UInt32 = 0x101010
+    static let glow: UInt32 = 0x5C5C5C
+    static var graphite: CGGradient { gradient([(0, color(ink)), (1, color(0x575757))]) }
 }
 
 /// Easing, on a clamped 0...1.

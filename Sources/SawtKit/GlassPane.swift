@@ -46,11 +46,12 @@ public enum GlassVeil {
 public final class GlassPane: NSView {
     public static let poolCornerRadius: CGFloat = 22
 
-    private static let blur = 40.0
-    private static let saturation = 1.9
+    private static let blur = 32.0
+    // Only compensate for colour lost to the blur.
+    private static let saturation = 1.08
     /// A blur this wide loses nothing at half resolution, and costs a quarter.
     private static let scale = 0.5
-    private static let poolBlur = 10.0
+    private static let poolBlur = 8.0
     /// The sheet reaches under the water's rim, so no gap shows at its corners.
     private static let poolOverlap: CGFloat = 1
     private static let veilPath = "filters.colorMatrix.inputColorMatrix"

@@ -160,13 +160,13 @@ impl List<'_> {
     }
 }
 
-/// Splits on whitespace. A mark standing alone joins the word before it, because
-/// Arabic models can write "حليب ، بيض".
+/// Join detached sentence punctuation ("حليب ، بيض"), leaving operators,
+/// command separators and other standalone tokens intact.
 pub(crate) fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         match words.last_mut() {
-            Some(last) if !word.chars().any(char::is_alphanumeric) => last.push_str(word),
+            Some(last) if word.chars().all(|c| CLAUSE_ENDS.contains(&c) || c == '…') => last.push_str(word),
             _ => words.push(word.to_owned()),
         }
     }

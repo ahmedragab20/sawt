@@ -45,7 +45,7 @@ public enum Cue: CaseIterable, Sendable {
 
     public var beats: [Beat] {
         switch self {
-        // Short, so the microphone, which is already on, leaves out little.
+        // Short, so the drop stays clear of the first words.
         case .start: [
                 Beat(tap: .levelChange, note: Note(from: 600, to: 960, glide: 0.05, ring: 0.035, level: 0.11), delay: 0),
             ]
@@ -112,8 +112,7 @@ public final class CuePlayer {
     private let perform: Perform
     private let schedule: Schedule
     private var generation = 0
-    /// Told, just before a sound plays, for how long a microphone could hear it,
-    /// so a recording can leave it out.
+    /// When a sound should be muted in a recording, how long to mute.
     public var onSound: (@MainActor (TimeInterval) -> Void)?
 
     /// `speaker`, `perform` and `schedule` are here so a test can hear the
@@ -140,11 +139,11 @@ public final class CuePlayer {
 
     /// `haptic` and `sound` false leave that half out, for a moment that has
     /// to be marked in two places.
-    public func play(_ cue: Cue, haptic: Bool = true, sound: Bool = true) {
+    public func play(_ cue: Cue, haptic: Bool = true, sound: Bool = true, muteMicrophone: Bool = true) {
         generation += 1
         speaker.stop()
         if sound, soundsOn() {
-            onSound?(CueSound.audibleLength(of: cue))
+            if muteMicrophone { onSound?(CueSound.audibleLength(of: cue)) }
             speaker.play(cue)
         }
         guard haptic, hapticsOn() else { return }

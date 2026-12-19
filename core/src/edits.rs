@@ -1,6 +1,6 @@
 //! Applies the edits an English speaker makes out loud: a correction ("at 3
 //! pm. No wait. 4 pm."), "scratch that", fillers such as "um", a stammered
-//! word, and "new line" or "new paragraph". Like the list rules it goes only by
+//! phrase, and "new line" or "new paragraph". Like the list rules it goes only by
 //! what was said, and text without these cues comes back exactly as it was.
 //!
 //! Parakeet often hears a correction as sentences of their own, "Book the
@@ -14,6 +14,8 @@ use std::ops::Range;
 use Cue::{Bare, Correction, Scratch, Swap};
 
 use crate::lists::{is_one_of, key, words};
+
+mod restarts;
 
 const SENTENCE_ENDS: &[char] = &['.', '!', '?', '؟'];
 const CLAUSE_ENDS: &[char] = &['.', '!', '?', '؟', ':', ',', ';', '،', '؛'];
@@ -85,13 +87,6 @@ const FUNCTION_WORDS: &[&str] = &[
 
 const FILLERS: &[&str] = &["um", "umm", "uh", "uhh", "uhm", "erm", "er", "hmm"];
 
-/// Words nobody says twice on purpose, so a repeat is a stammer: "I I think".
-/// "That that" and "had had" are real English, so they aren't here.
-const STAMMERS: &[&str] = &[
-    "i", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "and", "but", "or", "we", "they", "it", "he",
-    "she", "you",
-];
-
 const BREAKS: &[(&[&str], &str)] = &[(&["new", "paragraph"], "\n\n"), (&["new", "line"], "\n")];
 
 /// A line this short keeps its comma before a break: "Hi Sam," or "Best regards,".
@@ -139,8 +134,23 @@ const MONTHS: &[&str] = &[
 
 /// Returns `text` with the spoken edits made, and unchanged if there were none.
 pub fn apply(text: &str) -> String {
+    // A real line break is a hard boundary even if the words on either side
+    // sound like a restart. Keep blank lines and their original separators.
+    if text.contains(['\r', '\n']) {
+        let mut result = String::with_capacity(text.len());
+        for line in text.split_inclusive(['\r', '\n']) {
+            let content = line.trim_end_matches(['\r', '\n']);
+            result.push_str(&apply_line(content));
+            result.push_str(&line[content.len()..]);
+        }
+        return result;
+    }
+    apply_line(text)
+}
+
+fn apply_line(text: &str) -> String {
     let heard = words(text);
-    let said = repaired(without_stammers(&without_fillers(&with_breaks(&heard))));
+    let said = repaired(restarts::resolve(without_fillers(&with_breaks(&heard))));
     if said == heard {
         return text.to_owned();
     }
@@ -151,7 +161,7 @@ fn without_fillers(words: &[String]) -> Vec<String> {
     let mut kept: Vec<String> = Vec::with_capacity(words.len());
     let mut capitalize = false;
     for (index, word) in words.iter().enumerate() {
-        if !is_one_of(word, FILLERS) {
+        if !restarts::spoken(word).is_some_and(|spoken| FILLERS.iter().any(|f| spoken.eq_ignore_ascii_case(f))) {
             kept.push(if capitalize { capitalized(word) } else { word.clone() });
             capitalize = false;
             continue;
@@ -171,21 +181,6 @@ fn without_fillers(words: &[String]) -> Vec<String> {
             }
             Some(_) => {}
         }
-    }
-    kept
-}
-
-fn without_stammers(words: &[String]) -> Vec<String> {
-    let mut kept = Vec::with_capacity(words.len());
-    let mut capitalize = false;
-    for (index, word) in words.iter().enumerate() {
-        let repeated = words.get(index + 1).is_some_and(|next| key(next) == key(word));
-        if repeated && matches!(mark(word), "" | ",") && is_one_of(word, STAMMERS) {
-            capitalize |= word.chars().next().is_some_and(char::is_uppercase);
-            continue;
-        }
-        kept.push(if capitalize { capitalized(word) } else { word.clone() });
-        capitalize = false;
     }
     kept
 }
@@ -237,9 +232,6 @@ fn repair_at(words: &[String], index: usize) -> Option<(Vec<String>, usize)> {
         return None;
     }
     let taken = taken_back(words, index, cue)?;
-    if words[taken.end - 1].ends_with(QUESTION_ENDS) {
-        return None;
-    }
     let said = &words[taken.clone()];
     // A break isn't part of the correction; a mark is.
     let end = words[after..]
@@ -258,6 +250,16 @@ fn repair_at(words: &[String], index: usize) -> Option<(Vec<String>, usize)> {
     let same_kind = first
         .and_then(|first| kind(first))
         .and_then(|wanted| said.iter().rposition(|word| kind(word) == Some(wanted)));
+    // A question normally ends the thought. A second, short question
+    // explicitly replacing its date or time is part of the same thought.
+    if words[taken.end - 1].ends_with(QUESTION_ENDS)
+        && !(cue == Correction
+            && correction.len() <= 3
+            && correction.last().is_some_and(|word| word.ends_with(QUESTION_ENDS))
+            && same_kind.is_some_and(|at| says_again(said, at, correction)))
+    {
+        return None;
+    }
     // After a full stop the correction's capital would only show a new sentence.
     let names = names_start(said, correction).filter(|_| !opens_sentence(words, after));
     let insists = first.is_some_and(|first| is_one_of(first, NOT_A_CORRECTION));
@@ -283,7 +285,9 @@ fn repair_at(words: &[String], index: usize) -> Option<(Vec<String>, usize)> {
             // A redo is no longer than what it redoes, so "the train. No, the
             // bus wins." is the speaker carrying on.
             let echo = matching.filter(|&at| cue == Bare && at + correction.len() <= said.len());
-            let swap = same_kind.filter(|&at| says_again(said, at, correction));
+            let swap = same_kind.filter(|&at| {
+                says_again(said, at, correction) || (at + 1 == said.len() && cue == Swap && adds_unit(correction))
+            });
             let name = names.filter(|_| cue == Swap);
             echo.map(Fix::From).or(swap.or(name).map(over_or_from))?
         }
@@ -324,6 +328,32 @@ fn repair_at(words: &[String], index: usize) -> Option<(Vec<String>, usize)> {
         }
     }
     Some((spliced, start))
+}
+
+/// "Set it to five. Actually, fifteen seconds." The first number has no
+/// unit yet. Requiring a unit keeps "actually, 25 showed up" a new thought.
+fn adds_unit(correction: &[String]) -> bool {
+    const UNITS: &[&str] = &[
+        "second",
+        "seconds",
+        "millisecond",
+        "milliseconds",
+        "minute",
+        "minutes",
+        "hour",
+        "hours",
+        "day",
+        "days",
+        "week",
+        "weeks",
+        "dollar",
+        "dollars",
+        "ms",
+        "bytes",
+        "megabytes",
+        "gigabytes",
+    ];
+    matches!(correction, [value, unit] if kind(value) == Some(Kind::Number) && is_one_of(unit, UNITS))
 }
 
 /// What a cue at `index` takes back: the sentence before it if it opens one.
@@ -572,6 +602,19 @@ mod tests {
         ]);
     }
 
+    #[test]
+    fn a_question_can_repair_its_own_time_but_not_its_answer() {
+        assert_each(&[
+            ("Can we meet at three? No wait, four?", "Can we meet at four?"),
+            ("Is it on Monday? Sorry, I mean Tuesday?", "Is it on Tuesday?"),
+        ]);
+        assert_unchanged(&[
+            "Is it three? No, four.",
+            "Should I go now? No wait, stay.",
+            "Can we meet at three? No wait, four people are coming.",
+        ]);
+    }
+
     /// What both Parakeet models wrote for these.
     #[test]
     fn a_name_is_corrected_in_place() {
@@ -676,6 +719,99 @@ mod tests {
             ),
             ("I'll bring the cake, scratch that, the pie.", "I'll bring the pie."),
             ("Hi Sam. Call me later. Strike that. Email me.", "Hi Sam. Email me."),
+        ]);
+    }
+
+    #[test]
+    fn restarts_keep_the_completed_thought() {
+        assert_each(&[
+            (
+                "It should should be able to reconstruct the sentence.",
+                "It should be able to reconstruct the sentence.",
+            ),
+            (
+                "Please change the, uh, change the default branch to main.",
+                "Please change the default branch to main.",
+            ),
+            (
+                "I want you to… um… I want you to review the implementation.",
+                "I want you to review the implementation.",
+            ),
+            (
+                "Or if there is an or if there is a faster model, suggest it to me.",
+                "Or if there is a faster model, suggest it to me.",
+            ),
+            ("I want to. I want to fix this.", "I want to fix this."),
+            ("Please re- re- refactor the parser.", "Please refactor the parser."),
+            ("Please re-re-refactor the parser.", "Please refactor the parser."),
+            ("I-I-I think we should try it.", "I think we should try it."),
+            ("P-p-please change the setting.", "Please change the setting."),
+            (
+                "Can you check the? Check the settings page on mobile?",
+                "Can you check the settings page on mobile?",
+            ),
+            (
+                "We should should run git diff -- src && git status.",
+                "We should run git diff -- src && git status.",
+            ),
+            ("We should, we should, we should test it.", "We should test it."),
+            (
+                "Can you check the. The failing tests?",
+                "Can you check the failing tests?",
+            ),
+            (
+                "I need something that matches the or fits with the context.",
+                "I need something that matches or fits with the context.",
+            ),
+            (
+                "Please check the, ah, the pull request.",
+                "Please check the pull request.",
+            ),
+            ("It should. Should be able to do that.", "It should be able to do that."),
+            ("We need to… Update the tests.", "We need to update the tests."),
+            ("Please update the. Failing tests.", "Please update the failing tests."),
+            (
+                "Set the timeout to 5. Actually, 15 seconds.",
+                "Set the timeout to 15 seconds.",
+            ),
+            (
+                "Change it to five... actually, fifteen seconds.",
+                "Change it to fifteen seconds.",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn restarts_do_not_swallow_meaningful_repetition_or_code() {
+        assert_unchanged(&[
+            "I really, really need this.",
+            "We can can the tomatoes.",
+            "I think that that is right.",
+            "Go go go!",
+            "Let's go. Let's go home.",
+            "We should. We should?",
+            "Do not delete it. Do not delete it.",
+            "I need two two-factor codes.",
+            "Use -i -i and --no-verify.",
+            "Pass --to --to and a.b a.b.",
+            "Print `the` `the`.",
+            "Type the word the or a.",
+            "Please keep the old or the new API.",
+            "If we do not, if we do need it, tell me.",
+            "I want to\nI want to keep these on separate lines.",
+            "I want to. I just need more time.",
+            "Use option A. The other one is slow.",
+            "Send the report to Sam. Actually, 15 seconds.",
+            "Use --um and --er.",
+            "Read the OR operator.",
+            "Should we? Should we tell them?",
+            "We need to re-enter the start-up code.",
+            "Set --no-no-verify and use a-b-c.",
+            "Explain how to re-re-create an account.",
+            "The dictionary says the. The next entry says a.",
+            "Do you know what we need? We need a break.",
+            "Set the API key. Then restart.",
+            "The first ticket is A. The second ticket is B.",
         ]);
     }
 

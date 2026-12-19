@@ -7,12 +7,14 @@
 //! Both work for every model, after it has run. Models that take a vocabulary
 //! (Whisper, Qwen3-ASR) also get the terms before they run.
 //!
-//! A swap only ever goes toward a term that is on screen, so nothing is made
-//! up, and a word that is itself on screen is never swapped.
+//! Generic matches require a term on screen. A few ambiguous spellings
+//! also have their own checks for how the name is used in the sentence.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
+
+pub mod review;
 
 /// Terms on screen that a speech model is likely to get wrong: identifiers,
 /// file names and path parts, and words with capitals or digits inside.
@@ -32,12 +34,14 @@ pub fn terms(screen: &str) -> Vec<String> {
 /// The most terms [`terms`] returns.
 pub const MAX_TERMS: usize = 300;
 
-/// `text` with each word, or run of up to three words, that sounds like one of
-/// `terms` replaced by that term. Everything else, spacing and punctuation
-/// included, comes back exactly as it was. `screen` is the text the terms came
-/// from: a word found in it as a word of its own is never swapped.
+/// Fit names and strongly cued spellings to the screen. Keep the rest of the
+/// transcript, spacing and punctuation included, exactly as it was.
 pub fn fit(text: &str, terms: &[String], screen: &str) -> String {
-    if terms.is_empty() {
+    fit_in_app(text, terms, screen, None)
+}
+
+pub(crate) fn fit_in_app(text: &str, terms: &[String], screen: &str, app: Option<&str>) -> String {
+    if text.is_empty() || (terms.is_empty() && screen.is_empty() && !text.to_ascii_lowercase().contains("code")) {
         return text.to_owned();
     }
     let words = transcript_words(text);
@@ -46,8 +50,21 @@ pub fn fit(text: &str, terms: &[String], screen: &str) -> String {
     let mut swaps: Vec<(Range<usize>, String)> = Vec::new();
     let mut at = 0;
     'words: while at < words.len() {
+        if names_assistant(text, &words, at, &shown, app) {
+            let span = words[at].core.start..words[at + 1].core.end;
+            if &text[span.clone()] != "Claude Code" {
+                swaps.push((span, "Claude Code".to_owned()));
+            }
+            at += 2;
+            continue;
+        }
+        if let Some((count, name)) = spelled_file(text, &words[at..], terms) {
+            swaps.push((words[at].core.start..words[at + count - 1].core.end, name));
+            at += count;
+            continue;
+        }
         // Longer runs first, so "use state" becomes `useState` as a whole.
-        for len in (1..=MAX_RUN.min(words.len() - at)).rev() {
+        for len in (1..=MAX_EXACT_RUN.min(words.len() - at)).rev() {
             let run = &words[at..at + len];
             if !joinable(run) {
                 continue;
@@ -55,6 +72,9 @@ pub fn fit(text: &str, terms: &[String], screen: &str) -> String {
             let heard: Vec<&str> = run.iter().map(|word| &text[word.core.clone()]).collect();
             if let Some(term) = best_term(&heard, terms, &forms, &shown) {
                 let span = run[0].core.start..run[len - 1].core.end;
+                if reads_as_prose(text, &words, at, len, term) {
+                    continue;
+                }
                 let term = in_case_of(term, heard[0]);
                 if text[span.clone()] != term {
                     swaps.push((span, term));
@@ -62,6 +82,14 @@ pub fn fit(text: &str, terms: &[String], screen: &str) -> String {
                 at += len;
                 continue 'words;
             }
+        }
+        // A lowercase word like "cache" isn't a name or a vocabulary hint.
+        // Require independent evidence in the spoken phrase and on screen.
+        if let Some((count, spelling)) = supported_spelling(text, &words, at, &shown) {
+            let span = words[at].core.start..words[at + count - 1].core.end;
+            swaps.push((span, in_case_of(spelling, &text[words[at].core.clone()])));
+            at += count;
+            continue;
         }
         at += 1;
     }
@@ -86,8 +114,10 @@ pub fn sounds_alike(heard: &str, meant: &str) -> bool {
     Spoken::new(heard).like(&Spoken::new(meant)).is_some()
 }
 
-/// The most words a term is said in: "plan dot md".
+/// Longer phrases and phrases containing function words require exactly
+/// the letters of one identifier, e.g. "get user by id" for getUserById.
 const MAX_RUN: usize = 3;
+const MAX_EXACT_RUN: usize = 6;
 
 /// Longer tokens are hashes, keys, or encoded data, not names anyone says.
 const MAX_TERM_LEN: usize = 64;
@@ -163,7 +193,7 @@ const LONG_WORDS: &[&str] = &[
     "application",
 ];
 
-/// Little words that never make part of a run: "in salt" is not one name, and
+/// Little words that rule out a fuzzy match: "in salt" is not one name, and
 /// "a pie" is not `API`.
 const FUNCTION_WORDS: &[&str] = &[
     "a", "an", "the", "and", "or", "but", "nor", "so", "to", "of", "in", "on", "at", "by", "for", "from", "with", "as",
@@ -177,6 +207,76 @@ const FUNCTION_WORDS: &[&str] = &[
 fn common(word: &str) -> bool {
     let word = word.to_ascii_lowercase();
     COMMON.contains(word.as_str()) || word.strip_suffix('s').is_some_and(|single| COMMON.contains(single))
+}
+
+/// Replacing these can change the intent, a condition, a quantity or a time.
+fn protected_word(word: &str) -> bool {
+    const PROTECTED: &[&str] = &[
+        "no",
+        "not",
+        "never",
+        "none",
+        "without",
+        "unless",
+        "only",
+        "except",
+        "before",
+        "after",
+        "always",
+        "can",
+        "cannot",
+        "must",
+        "should",
+        "would",
+        "could",
+        "will",
+        "may",
+        "might",
+        "if",
+        "or",
+        "and",
+        "but",
+        "then",
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+        "thirty",
+        "forty",
+        "fifty",
+        "sixty",
+        "seventy",
+        "eighty",
+        "ninety",
+        "hundred",
+        "thousand",
+        "million",
+        "billion",
+        "today",
+        "tomorrow",
+        "yesterday",
+        "wednesday",
+        "september",
+    ];
+    let lower = word.to_ascii_lowercase();
+    PROTECTED.contains(&lower.as_str()) || CALENDAR.contains(&lower.as_str())
 }
 
 fn function_word(word: &str) -> bool {
@@ -401,7 +501,11 @@ fn transcript_words(text: &str) -> Vec<Word> {
                     lead: first > 0,
                     trail: last_end < chunk.len(),
                     after_break,
-                    latin: core.is_ascii() && core.chars().any(|c| c.is_ascii_alphabetic()),
+                    // A flag, handle, path, or inline code is already a literal.
+                    latin: core.is_ascii()
+                        && core.chars().any(|c| c.is_ascii_alphabetic())
+                        && !chunk[..first].contains(['-', '@', '/', '`', '#', '$', '_'])
+                        && !chunk[last_end..].contains(['/', '`', '_']),
                 }
             }
             // A dash or other mark standing alone ends a run like a comma would.
@@ -427,45 +531,337 @@ fn joinable(run: &[Word]) -> bool {
             .all(|pair| !pair[0].trail && !pair[1].lead && !pair[1].after_break)
 }
 
+/// Neighbours in the same phrase. Never borrow evidence across punctuation,
+/// a newline or a literal like a command flag.
+fn neighbour<'a>(text: &'a str, words: &[Word], at: usize, offset: isize) -> &'a str {
+    let Some(other) = at.checked_add_signed(offset) else {
+        return "";
+    };
+    if other >= words.len() || !joinable(&words[at.min(other)..=at.max(other)]) {
+        return "";
+    }
+    &text[words[other].core.clone()]
+}
+
+fn reads_as_prose(text: &str, words: &[Word], at: usize, len: usize, term: &str) -> bool {
+    let heard = &text[words[at].core.clone()];
+    if len > 1 {
+        // "Add a loading indicator" describes a feature. "Create a loading
+        // indicator component" can refer to the type LoadingIndicator.
+        let generic = matches!(neighbour(text, words, at, -1).to_ascii_lowercase().as_str(), "a" | "an")
+            && !term.contains('.')
+            && words[at..at + len]
+                .iter()
+                .all(|word| text[word.core.clone()].bytes().all(|c| c.is_ascii_lowercase()));
+        // "User state" is ordinary prose too. Dropping the r to form a
+        // React hook needs evidence in the dictation itself.
+        let hook = heard.eq_ignore_ascii_case("user")
+            && term
+                .strip_prefix("use")
+                .is_some_and(|tail| tail.starts_with(char::is_uppercase));
+        return (generic || hook) && !mentions_code(text, words, at, len);
+    }
+    if heard.eq_ignore_ascii_case(term) {
+        return false;
+    }
+    if all_capitals(term) && capitalized(heard) {
+        // Prefer a person's name to a similar sounding acronym unless
+        // the speaker actually mentions a technical use of it.
+        let before = neighbour(text, words, at, -1).to_ascii_lowercase();
+        let after = neighbour(text, words, at, 1).to_ascii_lowercase();
+        return !matches!(
+            before.as_str(),
+            "parse" | "serialize" | "encode" | "decode" | "valid" | "invalid"
+        ) && !matches!(
+            after.as_str(),
+            "payload" | "schema" | "parser" | "object" | "format" | "array" | "response" | "string" | "file" | "data"
+        );
+    }
+    if heard.eq_ignore_ascii_case("salt") {
+        return (-4..=4).any(|offset| {
+            matches!(
+                neighbour(text, words, at, offset).to_ascii_lowercase().as_str(),
+                "taste" | "pepper" | "soup" | "dinner" | "recipe" | "pinch" | "teaspoon" | "sugar" | "cooking"
+            )
+        });
+    }
+    false
+}
+
+/// "Ask Cloud Code to…" addresses an assistant. "Deploy our cloud code"
+/// describes software, even when it is said in a chat with that assistant.
+/// Decide separately for each mention, without making "cloud" an alias.
+fn names_assistant(text: &str, words: &[Word], at: usize, shown: &Shown, app: Option<&str>) -> bool {
+    let first = &text[words[at].core.clone()];
+    if !["cloud", "claud", "claude", "clawed", "clod"]
+        .iter()
+        .any(|name| first.eq_ignore_ascii_case(name))
+        || !neighbour(text, words, at, 1).eq_ignore_ascii_case("code")
+    {
+        return false;
+    }
+    let near = |offset| neighbour(text, words, at, offset).to_ascii_lowercase();
+    let before = near(-1);
+    if before == "google" {
+        return false;
+    }
+    if first.eq_ignore_ascii_case("claude")
+        || matches!(
+            before.as_str(),
+            "ask" | "asking" | "tell" | "telling" | "prompt" | "prompting"
+        )
+    {
+        return true;
+    }
+    if shown.contains("cloud code")
+        || matches!(
+            before.as_str(),
+            "our" | "your" | "my" | "their" | "the" | "this" | "that" | "deploy" | "write"
+        )
+        || (-3..=5).any(|i| {
+            matches!(
+                near(i).as_str(),
+                "aws" | "azure" | "gcp" | "serverless" | "infrastructure" | "terraform" | "kubernetes" | "deployed"
+            )
+        })
+    {
+        return false;
+    }
+    if (-3..=5).any(|i| matches!(near(i).as_str(), "codex" | "anthropic" | "copilot" | "sonnet" | "opus")) {
+        return true;
+    }
+    if matches!(before.as_str(), "use" | "using")
+        && near(2) == "to"
+        && matches!(near(3).as_str(), "refactor" | "debug" | "review" | "fix" | "rewrite")
+    {
+        return true;
+    }
+    let assistant = app == Some("com.anthropic.claudefordesktop")
+        || shown.contains("claude code")
+        || shown.contains("claude") && (shown.contains("anthropic") || shown.exact.contains("claude"));
+    assistant
+        && (before.is_empty()
+            || matches!(
+                before.as_str(),
+                "open" | "launch" | "try" | "run" | "use" | "using" | "with" | "to" | "in" | "from" | "via" | "install"
+            ))
+}
+
+/// Only high-confidence confusions with a local grammatical or technical cue.
+/// Use the spelling on screen as a veto, never as the sole reason for a change.
+fn supported_spelling(text: &str, words: &[Word], at: usize, shown: &Shown) -> Option<(usize, &'static str)> {
+    let word = &words[at];
+    let heard = &text[word.core.clone()];
+    let lower = heard.to_ascii_lowercase();
+    if !word.latin || all_capitals(heard) || shown.contains(&lower) {
+        return None;
+    }
+    let near = |offset| neighbour(text, words, at, offset).to_ascii_lowercase();
+    let modifier = || match near(-1).as_str() {
+        "the" | "this" | "that" | "my" | "our" | "your" => near(-2),
+        other => other.to_owned(),
+    };
+    let (count, spelling) = match lower.as_str() {
+        "cash"
+            if matches!(
+                modifier().as_str(),
+                "redis" | "browser" | "invalidate" | "flush" | "purge"
+            ) || matches!(
+                near(1).as_str(),
+                "invalidation" | "expiry" | "expiration" | "miss" | "hits" | "ttl"
+            ) || matches!(near(1).as_str(), "is" | "isn't" | "isn’t" | "not")
+                && matches!(near(2).as_str(), "expiring" | "invalidated" | "stale") =>
+        {
+            (1, "cache")
+        }
+        "meat"
+            if matches!(near(-1).as_str(), "we" | "let's" | "should" | "could" | "can" | "to")
+                && matches!(
+                    near(1).as_str(),
+                    "at" | "in" | "on" | "outside" | "after" | "tomorrow" | "today" | "later"
+                ) =>
+        {
+            (1, "meet")
+        }
+        "brunch" if matches!(modifier().as_str(), "rebase" | "merge" | "git" | "checkout") => (1, "branch"),
+        "pole" if near(1) == "request" && shown.contains("pull request") => (1, "pull"),
+        "middleway" if matches!(near(-1).as_str(), "authentication" | "auth" | "express") => (1, "middleware"),
+        "middle"
+            if near(1) == "way"
+                && matches!(near(-1).as_str(), "authentication" | "auth" | "express")
+                && !shown.contains("middle way") =>
+        {
+            (2, "middleware")
+        }
+        "web" if near(1) == "hook" && !shown.contains("web hook") => (2, "webhook"),
+        "wet"
+            if near(1) == "hook"
+                && !shown.contains("wet hook")
+                && (-4..=7).any(|i| {
+                    matches!(
+                        near(i).as_str(),
+                        "endpoint" | "event" | "payload" | "payment" | "retry" | "signature"
+                    )
+                }) =>
+        {
+            (2, "webhook")
+        }
+        _ => return None,
+    };
+    shown.contains(spelling).then_some((count, spelling))
+}
+
+fn mentions_code(text: &str, words: &[Word], at: usize, len: usize) -> bool {
+    words[at.saturating_sub(3)..(at + len + 3).min(words.len())]
+        .iter()
+        .any(|word| {
+            let word = text[word.core.clone()].to_ascii_lowercase();
+            word.contains('.')
+                || matches!(
+                    word.as_str(),
+                    "react"
+                        | "hook"
+                        | "hooks"
+                        | "component"
+                        | "class"
+                        | "method"
+                        | "type"
+                        | "struct"
+                        | "import"
+                        | "function"
+                        | "call"
+                        | "console"
+                        | "refactor"
+                        | "useeffect"
+                )
+        })
+}
+
+/// "App dot tee ess ex" has too many words for ordinary matching. Consume
+/// the whole spelling before looking it up so App.ts can't eat part of App.tsx.
+fn spelled_file(text: &str, words: &[Word], terms: &[String]) -> Option<(usize, String)> {
+    if words.len() < 4 || !text[words[1].core.clone()].eq_ignore_ascii_case("dot") {
+        return None;
+    }
+    let mut extension = String::new();
+    for word in &words[2..] {
+        let letter = match text[word.core.clone()].to_ascii_lowercase().as_str() {
+            "ay" => 'a',
+            "bee" => 'b',
+            "see" => 'c',
+            "dee" => 'd',
+            "ee" => 'e',
+            "eff" => 'f',
+            "gee" => 'g',
+            "aitch" => 'h',
+            "eye" => 'i',
+            "jay" => 'j',
+            "kay" => 'k',
+            "el" => 'l',
+            "em" => 'm',
+            "en" => 'n',
+            "oh" => 'o',
+            "pee" => 'p',
+            "cue" => 'q',
+            "ar" => 'r',
+            "ess" => 's',
+            "tee" => 't',
+            "you" => 'u',
+            "vee" => 'v',
+            "ex" => 'x',
+            "why" => 'y',
+            "zee" | "zed" => 'z',
+            letter if letter.len() == 1 && letter.as_bytes()[0].is_ascii_alphabetic() => letter.as_bytes()[0] as char,
+            _ => break,
+        };
+        extension.push(letter);
+        if word.trail || extension.len() > 5 {
+            break;
+        }
+    }
+    let count = 2 + extension.len();
+    if !(2..=5).contains(&extension.len()) || !joinable(&words[..count]) {
+        return None;
+    }
+    let file = format!("{}.{extension}", &text[words[0].core.clone()]);
+    let mut matches = terms.iter().filter(|term| term.eq_ignore_ascii_case(&file));
+    let name = matches.next()?;
+    matches.next().is_none().then(|| (count, name.clone()))
+}
+
 /// Words on screen, for telling a word the user meant from a mishearing.
 struct Shown<'a> {
     exact: HashSet<&'a str>,
-    /// Lowercase, and runs of up to [`MAX_RUN`] words too.
     lower: HashSet<String>,
+    /// Store each line once instead of allocating all possible word groups.
+    lines: String,
 }
 
 impl<'a> Shown<'a> {
     fn new(screen: &'a str) -> Self {
         let mut exact = HashSet::new();
         let mut lower = HashSet::new();
+        let mut lines = String::with_capacity(screen.len());
         for line in screen.lines() {
-            let words: Vec<&str> = line_tokens(line).into_iter().map(|token| token.text).collect();
-            let lowered: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
-            for (at, word) in words.iter().enumerate() {
-                exact.insert(*word);
-                for len in 1..=MAX_RUN.min(words.len() - at) {
-                    lower.insert(lowered[at..at + len].join(" "));
-                }
+            lines.push(' ');
+            for token in line_tokens(line) {
+                exact.insert(token.text);
+                let word = token.text.to_lowercase();
+                lines.push_str(&word);
+                lines.push(' ');
+                lower.insert(word);
             }
+            lines.push('\n');
         }
-        Self { exact, lower }
+        Self { exact, lower, lines }
+    }
+
+    fn contains(&self, phrase: &str) -> bool {
+        match phrase.split_once(' ') {
+            None => self.lower.contains(phrase),
+            Some((first, _)) => self.lower.contains(first) && self.lines.contains(&format!(" {phrase} ")),
+        }
     }
 }
 
 /// The term that `heard` should be, if any. `None` also when `heard` is fine as
 /// it is; `Some` of `heard` itself when it already is a term.
 fn best_term<'t>(heard: &[&str], terms: &'t [String], forms: &[Spoken], shown: &Shown) -> Option<&'t str> {
+    if terms.is_empty() || heard.iter().any(|word| protected_word(word)) {
+        return None;
+    }
     let guarded = match heard {
         [word] => common(word),
         _ => heard.iter().any(|word| function_word(word)),
     };
-    if guarded {
-        return None;
-    }
     let said = heard.join(" ");
-    let on_screen = shown.lower.contains(&said.to_ascii_lowercase());
+    let on_screen = shown.contains(&said.to_ascii_lowercase());
+    if guarded || heard.len() > MAX_RUN {
+        if heard.len() < 3 || on_screen {
+            return None;
+        }
+        // "Send that to me" is usually a request. "Read me dot md" is
+        // explicitly spelling a filename.
+        let pronoun = heard.iter().any(|word| {
+            matches!(
+                word.to_ascii_lowercase().as_str(),
+                "i" | "you" | "me" | "we" | "they" | "he" | "she" | "us" | "them"
+            )
+        });
+        if pronoun && !heard.iter().any(|word| word.eq_ignore_ascii_case("dot")) {
+            return None;
+        }
+        let letters = heard.concat().to_ascii_lowercase();
+        let mut candidates = terms.iter().zip(forms).filter(|(term, form)| {
+            (term.contains(['.', '_', '-']) || term.chars().skip(1).any(|c| c.is_ascii_uppercase()))
+                && form.variants.iter().any(|variant| variant.letters == letters)
+        });
+        let (term, _) = candidates.next()?;
+        return candidates.next().is_none().then_some(term.as_str());
+    }
     let form = Spoken::new(&said);
     let mut best: Option<((u8, usize), usize)> = None;
+    let mut tied = false;
     for (at, (term, term_form)) in terms.iter().zip(forms).enumerate() {
         let score = if *term == said {
             return Some(term);
@@ -487,7 +883,13 @@ fn best_term<'t>(heard: &[&str], terms: &'t [String], forms: &[Spoken], shown: &
         };
         if best.is_none_or(|(best_score, _)| score < best_score) {
             best = Some((score, at));
+            tied = false;
+        } else if best.is_some_and(|(best_score, _)| score == best_score) {
+            tied = true;
         }
+    }
+    if tied {
+        return None;
     }
     best.map(|(_, at)| terms[at].as_str())
 }
@@ -590,6 +992,14 @@ impl Variant {
         if self.letters == other.letters {
             return Some(0);
         }
+        if self
+            .letters
+            .bytes()
+            .filter(u8::is_ascii_digit)
+            .ne(other.letters.bytes().filter(u8::is_ascii_digit))
+        {
+            return None;
+        }
         // Three letters leave too little to tell a mishearing from another
         // word: "cat" and "cut", "the" and "then". That also rules out "hanks"
         // for "hex"; nothing safe here gets that one.
@@ -613,6 +1023,12 @@ impl Variant {
         let same_sounds = !self.keys[0].is_empty() && (self.keys[0] == other.keys[0] || self.keys[1] == other.keys[1]);
         if same_sounds && distance <= limit {
             return Some(distance);
+        }
+        // A name said as several words loses or gains a letter at a seam the
+        // sounds can't see: "user state" for `useState`. One letter in eight
+        // is still the same name.
+        if loose && shortest >= 8 && distance == 1 {
+            return Some(1);
         }
         (distance == 1 && dark_l(&self.letters, &other.letters)).then_some(1)
     }
@@ -762,7 +1178,7 @@ fn levenshtein(ours: &[u8], theirs: &[u8]) -> usize {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{MAX_TERMS, fit, sounds_alike, terms};
+    use super::{MAX_TERMS, Shown, fit, fit_in_app, sounds_alike, terms};
 
     /// A terminal running Claude Code in the sawt project.
     const SCREEN: &str = "ahmed@mac ~/Projects/sawt (main) $ claude
@@ -777,6 +1193,90 @@ mod tests {
 
     fn fitted(text: &str, screen: &str) -> String {
         fit(text, &terms(screen), screen)
+    }
+
+    #[test]
+    fn assistant_names_follow_the_request_and_the_local_context() {
+        assert_eq!(
+            fit_in_app("Open Cloud Code.", &[], "", Some("com.anthropic.claudefordesktop")),
+            "Open Claude Code."
+        );
+        for (said, screen, expected) in [
+            (
+                "Tell Cloud Code to run the tests.",
+                "",
+                "Tell Claude Code to run the tests.",
+            ),
+            ("Ask cloud code for help.", "Terminal", "Ask Claude Code for help."),
+            (
+                "Please open Cloud Code.",
+                "Claude Code — ~/Projects/sawt",
+                "Please open Claude Code.",
+            ),
+            ("Switch to claud code.", "Anthropic • Claude", "Switch to Claude Code."),
+            ("Use Claude code to fix it.", "", "Use Claude Code to fix it."),
+            ("Try cloud code.", "claude --resume", "Try Claude Code."),
+            ("Open cloud code.", "$ claude", "Open Claude Code."),
+            ("Use cloud code to debug this.", "", "Use Claude Code to debug this."),
+            (
+                "Ask Cloud Code to help.",
+                "Deploy our cloud code",
+                "Ask Claude Code to help.",
+            ),
+            (
+                "Compare Cloud Code and Codex.",
+                "Coding agents",
+                "Compare Claude Code and Codex.",
+            ),
+            (
+                "Ask Cloud Code to inspect our cloud code.",
+                "Claude Code",
+                "Ask Claude Code to inspect our cloud code.",
+            ),
+        ] {
+            assert_eq!(fitted(said, screen), expected, "{said} / {screen}");
+        }
+    }
+
+    #[test]
+    fn visible_phrases_require_whole_words_on_one_line() {
+        let shown = Shown::new("pull requests\nPretty pull\nrequest\nClaude Code — Terminal\nget user by id");
+        assert!(shown.contains("claude code"));
+        assert!(shown.contains("get user by id"));
+        assert!(!shown.contains("pull request"));
+        assert!(!shown.contains("claude cod"));
+        assert!(!shown.contains("ty pull"));
+    }
+
+    #[test]
+    fn assistant_context_preserves_infrastructure_and_literal_text() {
+        let screen = "Claude Code — coding assistant";
+        for said in [
+            "Deploy the cloud code to AWS.",
+            "Our cloud code runs on Amazon Web Services.",
+            "Update the cloud code for Azure.",
+            "Google Cloud Code",
+            "Cloud code for infrastructure.",
+            "Keep this in the cloud.",
+            "Cloud, code and data.",
+            "Type `cloud code` here.",
+            "Cloud\ncode",
+            "cloud code.js",
+            "Copy /cloud code",
+            "Spell C L O U D code.",
+            "How is the cloud code deployed?",
+            "My cloud code is broken.",
+        ] {
+            assert_eq!(fitted(said, screen), said, "{said}");
+        }
+        for screen in [
+            "",
+            "Terminal",
+            "Google Cloud Code",
+            "Claude Code versus Google Cloud Code",
+        ] {
+            assert_eq!(fitted("Open Cloud Code.", screen), "Open Cloud Code.");
+        }
     }
 
     #[test]
@@ -799,6 +1299,10 @@ mod tests {
         assert_eq!(
             fitted("rename it to snake case", "let snake_case = 1;"),
             "rename it to snake_case"
+        );
+        assert_eq!(
+            fitted("Console.log user state.", "const x = useState();"),
+            "Console.log useState."
         );
     }
 
@@ -830,6 +1334,147 @@ mod tests {
         assert!(terms(screen).contains(&"sawt".to_owned()));
         assert_eq!(fitted("more salt please", screen), "more salt please");
         assert_eq!(fitted("I plan to read PLAN.md", SCREEN), "I plan to read PLAN.md");
+    }
+
+    #[test]
+    fn equally_good_spellings_do_not_depend_on_screen_order() {
+        for screen in ["useState use_state", "use_state useState"] {
+            assert_eq!(fitted("Check use state.", screen), "Check use state.");
+        }
+    }
+
+    #[test]
+    fn a_nearby_name_cannot_change_a_version_or_a_flag() {
+        assert_eq!(fitted("Do not deploy.", "doNotDeploy()"), "Do not deploy.");
+        let screen = "Refactor useStateV2 and update JSON.";
+        assert_eq!(
+            fitted("Keep use state v1 and --jason.", screen),
+            "Keep use state v1 and --jason."
+        );
+    }
+
+    #[test]
+    fn spelled_out_file_extensions_work_only_for_names_on_screen() {
+        assert_eq!(
+            fitted(
+                "Open app dot tee ess ex and plan dot em dee.",
+                "src/App.tsx and PLAN.md"
+            ),
+            "Open App.tsx and PLAN.md."
+        );
+        assert_eq!(
+            fitted("Open app dot tee ess ex.", "src/App.ts"),
+            "Open app dot tee ess ex."
+        );
+    }
+
+    #[test]
+    fn exact_long_identifiers_can_include_connecting_words() {
+        let screen = "export function getUserById()\nREADME.md\nuser_id";
+        assert_eq!(
+            fitted("Check get user by ID in read me dot md.", screen),
+            "Check getUserById in README.md."
+        );
+        assert_eq!(fitted("Please get user by name.", screen), "Please get user by name.");
+        assert_eq!(fitted("Read me a story.", screen), "Read me a story.");
+    }
+
+    #[test]
+    fn addressing_a_person_does_not_turn_their_name_into_an_acronym() {
+        assert_eq!(
+            fitted("Ask Jason to send the report.", SCREEN),
+            "Ask Jason to send the report."
+        );
+        assert_eq!(
+            fitted("Message Jason about the jason.", SCREEN),
+            "Message Jason about the JSON."
+        );
+    }
+
+    #[test]
+    fn screen_names_do_not_override_everyday_sentences() {
+        for text in [
+            "Jason will call you after lunch.",
+            "I spoke to Jason about the release.",
+            "Can you send that to me today?",
+            "Add some salt to the soup.",
+            "Do we have enough salt for dinner?",
+        ] {
+            assert_eq!(fitted(text, "JSON sendThatToMe() ~/Projects/sawt"), text);
+        }
+        assert_eq!(
+            fitted("Check the Jason payload in the response.", SCREEN),
+            "Check the JSON payload in the response."
+        );
+        assert_eq!(fitted("Fix salt dictation.", SCREEN), "Fix sawt dictation.");
+    }
+
+    #[test]
+    fn quick_corrections_require_both_local_wording_and_visible_evidence() {
+        let screen = "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.";
+        for (speech, expected) in [
+            ("The cash isn't expiring.", "The cache isn't expiring."),
+            ("Don't invalidate the cash.", "Don't invalidate the cache."),
+            ("Rebase this brunch.", "Rebase this branch."),
+            ("Check the pole request.", "Check the pull request."),
+            ("Update the auth middleway.", "Update the auth middleware."),
+            (
+                "Refactor the authentication middle way.",
+                "Refactor the authentication middleware.",
+            ),
+            (
+                "Fix the wet hook and keep the payment retry logic unchanged.",
+                "Fix the webhook and keep the payment retry logic unchanged.",
+            ),
+            ("Could we meat tomorrow?", "Could we meet tomorrow?"),
+            ("Please fix the web hook.", "Please fix the webhook."),
+        ] {
+            assert_eq!(fitted(speech, screen), expected);
+            assert_eq!(fitted(speech, "Change the draft."), speech);
+        }
+        for speech in [
+            "Can we meet for brunch?",
+            "We should buy meat tomorrow.",
+            "I paid in cash for the server.",
+            "Please clear the --cash flag.",
+            "I want the web, hook and cable.",
+            "Hang the wet hook by the door.",
+            "We found a middle way.",
+            "Test the wet hook.",
+            "This is the authentication middle, way over there.",
+            "He bought a new fishing pole.",
+        ] {
+            assert_eq!(fitted(speech, screen), speech);
+        }
+        assert_eq!(fitted("Clear the cash.", "cash or cache"), "Clear the cash.");
+    }
+
+    #[test]
+    fn a_user_and_a_hook_are_different_in_the_same_discussion() {
+        let screen = "Fix the React useState hook.";
+        assert_eq!(fitted("Fix the user state hook.", screen), "Fix the useState hook.");
+        let prose = "Check the user state in the database.";
+        assert_eq!(fitted(prose, screen), prose);
+    }
+
+    #[test]
+    fn generic_nouns_stay_separate_without_a_code_cue() {
+        let screen = "LoadingIndicator.tsx, ErrorMessage.tsx, ShippingAddress.swift";
+        for sentence in [
+            "Add a loading indicator while the image loads.",
+            "I got an error message.",
+            "Can you send a shipping address?",
+        ] {
+            assert_eq!(fitted(sentence, screen), sentence);
+        }
+        assert_eq!(
+            fitted("Create a loading indicator component.", screen),
+            "Create a LoadingIndicator component."
+        );
+        assert_eq!(
+            fitted("Refactor the error message.", screen),
+            "Refactor the ErrorMessage."
+        );
     }
 
     #[test]
@@ -922,6 +1567,8 @@ mod tests {
             ("jason", "JSON"),
             ("get hub", "GitHub"),
             ("use state", "useState"),
+            ("user state", "useState"),
+            ("use effect", "useEffect"),
             ("plan dot md", "PLAN.md"),
             ("plan md", "PLAN.md"),
             ("snake case", "snake_case"),
@@ -947,6 +1594,8 @@ mod tests {
             ("cart", "card"),
             ("an", "a"),
             ("hanks", "Hex"),
+            ("user data", "useState"),
+            ("parser", "parse"),
         ] {
             assert!(!sounds_alike(heard, meant), "{heard} !~ {meant}");
             assert!(!sounds_alike(meant, heard), "{meant} !~ {heard}");

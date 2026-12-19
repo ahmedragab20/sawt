@@ -20,24 +20,24 @@ struct Seeded {
 }
 
 enum Backdrop {
-    /// A window at dusk: the icon's dusk gradient, with city lights far out of focus.
+    /// A window at dusk: city lights far out of focus behind clear glass.
     static func dusk(scale: CGFloat, softness: CGFloat) -> CGImage {
         let frame = Frame(scale: scale)
         let ctx = frame.ctx
         ctx.drawLinearGradient(
-            gradient([(0, color(0x081F33)), (0.5, color(0x0F4257)), (1, color(0x23707A))]),
+            gradient([(0, color(0x101010)), (0.5, color(0x323232)), (1, color(0x585858))]),
             start: .zero, end: CGPoint(x: 0, y: Stage.height), options: []
         )
         // A glow low on the horizon.
         ctx.drawRadialGradient(
-            gradient([(0, color(0x6FB3B3, 0.35)), (1, color(0x6FB3B3, 0))]),
+            gradient([(0, color(0xC4C4C4, 0.35)), (1, color(0xC4C4C4, 0))]),
             startCenter: CGPoint(x: 1180, y: 1180), startRadius: 0,
             endCenter: CGPoint(x: 1180, y: 1180), endRadius: 900, options: []
         )
 
         var random = Seeded(7)
-        let warm = [0xF6CF96, 0xF2B979, 0xFBE3BE] as [UInt32]
-        let cool = [0xA9CDD0, 0xD6ECEE, 0x7FC1C4] as [UInt32]
+        let warm = [0xF8E1C3, 0xF0D0A9, 0xFFF1DA] as [UInt32]
+        let cool = [0xDBDBDB, 0xF4F4F4, 0xBFBFBF] as [UInt32]
         // Far lights: big, faint, very soft.
         frame.layer(Stage.bounds, blur: 38 * softness) { layer in
             for _ in 0 ..< 18 {

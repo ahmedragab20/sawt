@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import SawtKit
+import SwiftUI
 
 /// The menu bar item: current state, model switching, settings, and permissions.
 @MainActor
@@ -10,6 +11,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let library: ModelLibrary
     private let settings: AppSettings
     private let cues: CuePlayer
+    private let comparison: VoiceComparison
     private let showModels: () -> Void
 
     init(
@@ -17,12 +19,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         library: ModelLibrary,
         settings: AppSettings,
         cues: CuePlayer,
+        comparison: VoiceComparison,
         showModels: @escaping () -> Void
     ) {
         self.dictation = dictation
         self.library = library
         self.settings = settings
         self.cues = cues
+        self.comparison = comparison
         self.showModels = showModels
         super.init()
         let menu = NSMenu()
@@ -55,8 +59,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         switch dictation.status {
         case .needsModel: ("No model yet", "Choose one in Manage Models…")
         case .loading: ("Loading model", "Dictation starts once it's ready")
-        case .ready: ("Ready", "Hold ⌥ Option and speak")
-        case .listening: ("Listening", "Let go of ⌥ Option to paste")
+        case .ready:
+            ("Ready", settings.reviewsDictation ? dictation.lastDictation?.review ?? "Hold Option to speak"
+                : "Hold Option to speak")
+        case .listening: ("Listening", "Release Option to paste")
         case .transcribing: ("Transcribing", "The text lands where you're typing")
         case let .failed(message): ("Model didn't load", message)
         }
@@ -65,55 +71,81 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.addItem(header())
+        if let last = dictation.lastDictation {
+            menu.addItem(action("Copy Last Dictation", #selector(copyLast), symbol: "doc.on.doc"))
+            if last.raw != last.text {
+                menu.addItem(action("Copy Original Transcript", #selector(copyOriginal), symbol: "waveform"))
+            }
+        }
 
         let installed = (try? ModelStore.catalog())?.models.filter(\.installed) ?? []
         let selected = settings.selectedModel
+        menu.addItem(.separator())
         if !installed.isEmpty {
-            menu.addItem(.separator())
-            menu.addItem(.sectionHeader(title: "Model"))
+            let current = installed.first { $0.id == selected }
+            let choices = group(current?.name ?? "Choose Model", symbol: "cpu", in: menu)
             for model in installed {
                 let entry = NSMenuItem(title: model.name, action: #selector(chooseModel(_:)), keyEquivalent: "")
                 entry.target = self
                 entry.representedObject = model.id
                 entry.state = model.id == selected ? .on : .off
-                menu.addItem(entry)
+                choices.addItem(entry)
             }
         }
 
-        menu.addItem(.separator())
         menu.addItem(action("Manage Models…", #selector(openModels), symbol: "square.stack.3d.up", key: ","))
+        if installed.count > 1 {
+            menu.addItem(action("Compare My Voice…", #selector(compareVoice), symbol: "waveform.badge.magnifyingglass"))
+        }
+        menu.addItem(.separator())
+        let words = action("Live Words", #selector(toggleLiveWords), symbol: "captions.bubble")
+        words.state = settings.showsLiveWords ? .on : .off
+        words.toolTip = "Show provisional words in the water while you hold Option"
+        menu.addItem(words)
+        menu.addItem(action("Preview Live Words", #selector(previewLiveWords), symbol: "play.circle"))
+        menu.addItem(.separator())
+        let writing = group("Writing", symbol: "pencil.line", in: menu)
+        let review = action("Extra AI Review (Slower)", #selector(toggleReview), symbol: "checkmark.bubble")
+        review.state = settings.reviewsDictation ? .on : .off
+        review.toolTip = "Ask Apple Intelligence on this Mac for a second check. Adds up to two seconds before paste."
+        writing.addItem(review)
+        if settings.reviewsDictation, let reason = LocalReview.availability {
+            writing.addItem(NSMenuItem(title: reason, action: nil, keyEquivalent: ""))
+        }
         let edits = action("Apply Spoken Edits", #selector(toggleEdits), symbol: "pencil.line")
         edits.state = settings.appliesEdits ? .on : .off
-        edits.toolTip = "Acts on “no wait”, “scratch that”, and “new line”, and drops “um” and “uh”"
-        menu.addItem(edits)
+        edits.toolTip = "Cleans up stutters and false starts, uses clean mode on supported models, and applies “no wait”, “scratch that” and “new line”."
+        writing.addItem(edits)
         let lists = action("Format Spoken Lists", #selector(toggleLists), symbol: "list.bullet")
         lists.state = settings.formatsLists ? .on : .off
-        menu.addItem(lists)
+        writing.addItem(lists)
+        let privacy = group("Context & Learning", symbol: "text.viewfinder", in: menu)
         let context = action("Use Screen Context", #selector(toggleScreenContext), symbol: "text.viewfinder")
         context.state = settings.usesScreenContext ? .on : .off
         context.toolTip =
-            "Reads the text field you're dictating into, so names on screen come out right. Nothing is saved"
-        menu.addItem(context)
+            "Checks names, spellings and spacing using the field and nearby text, even when extra AI review is off"
+        privacy.addItem(context)
         let screenText = action("Read Screen Text", #selector(toggleScreenText), symbol: "macwindow")
         screenText.state = settings.readsScreenText ? .on : .off
         screenText.toolTip =
-            "When an app shares no text, reads its window with on-device text recognition. Needs Screen Recording"
-        menu.addItem(screenText)
+            "When an app shares little text, reads its window with on-device text recognition. Needs Screen Recording"
+        privacy.addItem(screenText)
         let learning = action("Learn From Corrections", #selector(toggleLearning), symbol: "graduationcap")
         learning.state = settings.learnsCorrections ? .on : .off
         learning.toolTip = "Fix a word sawt misheard, and once it has seen the same fix twice, it writes it your way"
-        menu.addItem(learning)
+        privacy.addItem(learning)
         if let learned = learnedWords() {
-            menu.addItem(learned)
+            privacy.addItem(learned)
         }
+        let feedback = group("Feedback", symbol: "waveform", in: menu)
         let feel = action("Haptic Feedback", #selector(toggleHaptics), symbol: "hand.tap")
         feel.state = settings.playsHaptics ? .on : .off
         feel.toolTip = "Taps on the trackpad as dictation starts, finishes, or fails"
-        menu.addItem(feel)
+        feedback.addItem(feel)
         let sounds = action("Sound Effects", #selector(toggleSounds), symbol: "speaker.wave.2")
         sounds.state = settings.playsSounds ? .on : .off
         sounds.toolTip = "Drops of water as dictation starts, finishes, or fails"
-        menu.addItem(sounds)
+        feedback.addItem(sounds)
         if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
             menu.addItem(action("Allow Microphone…", #selector(openMicrophoneSettings), symbol: "mic"))
         }
@@ -129,25 +161,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(action("Quit sawt", #selector(quit), symbol: "power", key: "q"))
     }
 
-    /// The state on two lines, beside the mark as it looks in the menu bar.
-    /// Disabled so it can't be chosen; the explicit colours keep it from greying.
     private func header() -> NSMenuItem {
         let (title, detail) = headline
-        let spacing = NSMutableParagraphStyle()
-        spacing.lineSpacing = 1
-        let text = NSMutableAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
-            .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: spacing,
-        ])
-        text.append(NSAttributedString(string: "\n" + detail, attributes: [
-            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-            .foregroundColor: NSColor.secondaryLabelColor,
-            .paragraphStyle: spacing,
-        ]))
+        let header = MenuStatus(title: title, detail: detail, icon: stateImage,
+                                showKey: dictation.status == .ready || dictation.status == .listening)
+        let view = NSHostingView(rootView: header)
+        view.frame.size = view.fittingSize
+        view.autoresizingMask = [.width]
         let item = NSMenuItem(title: "\(title). \(detail)", action: nil, keyEquivalent: "")
-        item.attributedTitle = text
-        item.image = stateImage
+        item.view = view
         item.isEnabled = false
         return item
     }
@@ -187,6 +209,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return item
     }
 
+    private func group(_ title: String, symbol: String, in menu: NSMenu) -> NSMenu {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        let submenu = NSMenu(title: title)
+        item.submenu = submenu
+        menu.addItem(item)
+        return submenu
+    }
+
     private func action(_ title: String, _ selector: Selector, symbol: String, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: selector, keyEquivalent: key)
         item.target = self
@@ -202,6 +233,35 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func openModels() {
         showModels()
+    }
+
+    @objc private func compareVoice() {
+        comparison.show()
+    }
+
+    @objc private func copyLast() {
+        if let last = dictation.lastDictation { copy(last.text) }
+    }
+
+    @objc private func copyOriginal() {
+        if let last = dictation.lastDictation { copy(last.raw) }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    @objc private func toggleLiveWords() {
+        settings.showsLiveWords.toggle()
+    }
+
+    @objc private func previewLiveWords() {
+        dictation.previewLiveWords()
+    }
+
+    @objc private func toggleReview() {
+        settings.reviewsDictation.toggle()
     }
 
     @objc private func toggleEdits() {
@@ -287,8 +347,48 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 }
 
 extension StatusMenu: NSMenuItemValidation {
-    /// Screen text is read only as part of screen context.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action != #selector(toggleScreenText) || settings.usesScreenContext
+        switch item.action {
+        case #selector(toggleScreenText): settings.usesScreenContext
+        case #selector(previewLiveWords): !comparison.isRecording && !dictation.isBusy
+        default: true
+        }
+    }
+}
+
+/// A non-interactive heading. Keep the actions below it as standard menu
+/// items, including their checkmarks, keyboard navigation and submenus.
+struct MenuStatus: View {
+    let title: String
+    let detail: String
+    let icon: NSImage?
+    let showKey: Bool
+
+    var body: some View {
+        HStack(spacing: 11) {
+            if let icon {
+                Image(nsImage: icon)
+                    .resizable().scaledToFit().frame(width: 22, height: 22)
+                    .foregroundStyle(ink)
+                    .frame(width: 36, height: 36)
+                    .background(ClearFace(shape: Circle()))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 3)
+            if showKey {
+                Image(systemName: "option").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 21)
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 9)
+        .frame(minWidth: 247, idealWidth: 252, maxWidth: 305)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title). \(detail)")
     }
 }

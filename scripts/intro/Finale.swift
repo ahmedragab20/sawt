@@ -1,7 +1,7 @@
 import AppKit
 
 enum Scenes {
-    static func make(scale: CGFloat, backdrop: CGImage) -> [(end: Double, draw: (Double, Frame) -> Void)] {
+    @MainActor static func make(scale: CGFloat, backdrop: CGImage) -> [(end: Double, draw: @MainActor (Double, Frame) -> Void)] {
         let demo = Demo(scale: scale, backdrop: backdrop)
         let cards = Cards(scale: scale)
         let ending = Ending(scale: scale)
@@ -24,9 +24,9 @@ final class Cards {
 
     init(scale: CGFloat) {
         backdrop = Backdrop.dusk(scale: scale, softness: 2.4)
-        symbols = Timeline.cards.map { symbolImage($0.symbol, pointSize: 74, weight: .light, color: color(Palette.rain), scale: scale) }
+        symbols = Timeline.cards.map { symbolImage($0.symbol, pointSize: 74, weight: .light, color: color(Palette.mist), scale: scale) }
         titles = Timeline.cards.map { TextLine($0.title, size: 80, weight: .semibold, color: color(0xFFFFFF), tracking: -1.6) }
-        details = Timeline.cards.map { TextLine($0.detail, size: 36, color: color(Palette.rain)) }
+        details = Timeline.cards.map { TextLine($0.detail, size: 36, color: color(Palette.mist)) }
     }
 
     func draw(_ t: Double, into frame: Frame) {
@@ -80,10 +80,10 @@ final class Ending {
     private static let side: CGFloat = 250
     private static let iconCenter = CGPoint(x: Stage.width / 2, y: 330)
     private let icon: CGImage
-    private let wordmark = TextLine("sawt", size: 128, weight: .semibold, color: color(0xF3F5F4), tracking: -3)
+    private let wordmark = TextLine("sawt", size: 128, weight: .semibold, color: color(Palette.pane), tracking: -3)
     private let tagline = TextLine("Your voice, written.", size: 46, weight: .medium, color: color(0xFFFFFF, 0.95), tracking: -0.4)
-    private let arabic = TextLine("صوتك، مكتوب.", size: 42, color: color(Palette.rain))
-    private let footer = TextLine("LOCAL VOICE DICTATION FOR MACOS", size: 19, weight: .semibold, color: color(Palette.rain, 0.75), tracking: 3.8)
+    private let arabic = TextLine("صوتك، مكتوب.", size: 42, color: color(Palette.mist))
+    private let footer = TextLine("LOCAL VOICE DICTATION FOR MACOS", size: 19, weight: .semibold, color: color(Palette.mist, 0.75), tracking: 3.8)
 
     init(scale: CGFloat) {
         icon = SadMark.appIcon(pixels: Int((Self.side * 1024 / 824 * scale).rounded()), pointSize: 512)
@@ -98,7 +98,7 @@ final class Ending {
         ctx.saveGState()
         ctx.setAlpha(CGFloat(glow))
         ctx.drawRadialGradient(
-            gradient([(0, color(0x14566B, 0.38)), (1, color(0x14566B, 0))]),
+            gradient([(0, color(Palette.glow, 0.38)), (1, color(Palette.glow, 0))]),
             startCenter: Self.iconCenter, startRadius: 0, endCenter: Self.iconCenter, endRadius: 820, options: []
         )
         ctx.restoreGState()

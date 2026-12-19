@@ -4,10 +4,10 @@ import AppKit
 final class Film {
     let scale: CGFloat
     private let opening: Opening
-    private var scenes: [(end: Double, draw: (Double, Frame) -> Void)] = []
+    private var scenes: [(end: Double, draw: @MainActor (Double, Frame) -> Void)] = []
     private let vignette: [Float]
 
-    init(scale: CGFloat) {
+    @MainActor init(scale: CGFloat) {
         self.scale = scale
         let backdrop = Backdrop.dusk(scale: scale, softness: 1)
         opening = Opening(scale: scale, backdrop: backdrop)
@@ -27,7 +27,7 @@ final class Film {
         self.vignette = vignette
     }
 
-    func render(_ t: Double, index: Int, into frame: Frame) {
+    @MainActor func render(_ t: Double, index: Int, into frame: Frame) {
         let scene = scenes.first { t < $0.end } ?? scenes[scenes.count - 1]
         scene.draw(t, frame)
         let fadeIn = Ease.outCubic(Ease.span(t, 0, 0.9))

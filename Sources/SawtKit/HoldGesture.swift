@@ -23,8 +23,9 @@ public struct HoldGesture: Sendable {
         case cancel
     }
 
-    /// Shorter presses are taps or shortcuts, not dictation.
-    public static let minimumHold: TimeInterval = 0.3
+    /// Leave room for an Option shortcut. Opening the audio device itself
+    /// takes another 120–220 ms before the first word can be recorded.
+    public static let minimumHold: TimeInterval = 0.16
 
     private enum State: Equatable, Sendable {
         case idle

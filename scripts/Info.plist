@@ -31,6 +31,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>sawt listens while you hold the dictation key. Your voice stays on this Mac.</string>
+	<string>sawt listens when you hold the dictation key or record a sample in Compare My Voice. Your voice stays on this Mac.</string>
 </dict>
 </plist>

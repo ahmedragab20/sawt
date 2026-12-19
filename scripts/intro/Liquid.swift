@@ -56,13 +56,14 @@ extension Frame {
                         let facing = max(n.0 * half.0 + n.1 * half.1 + n.2 * half.2, 0)
                         let spec = pow(facing, 90) * 1.1 + pow(facing, 14) * 0.08
                         let below = max(n.0 * 0.4 + n.1 * 0.75, 0)
-                        let caustic = min(below * 1.4, 1) * min(depth[i] * 3, 1) * 0.42
+                        let caustic = min(below * 1.4, 1) * min(depth[i] * 3, 1) * 0.31
                         let slope = min(sqrt(gx * gx + gy * gy) * 0.8, 1)
                         let rim = slope * (1 - min(depth[i] * 2.2, 1)) * (1 - caustic) * 0.55
                         let keep = 1 - rim
-                        b = (b * 1.0 * keep + caustic * 235) + spec * 255
-                        g = (g * 0.985 * keep + caustic * 246) + spec * 255
-                        r = (r * 0.95 * keep + caustic * 250) + spec * 255
+                        let reflection = caustic * 245 + spec * 255
+                        b = b * keep + reflection
+                        g = g * keep + reflection
+                        r = r * keep + reflection
 
                         let o = (py * width + px) * 4
                         dst[o] = UInt8(min(Float(src[o]) * (1 - a) + b * a, 255))

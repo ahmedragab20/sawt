@@ -42,6 +42,15 @@ impl Rule {
     pub fn active(&self) -> bool {
         self.seen >= PROMOTE_AFTER
     }
+
+    fn applies(&self, app: Option<&str>, terms: &[String]) -> bool {
+        self.active()
+            && (!self.real_word
+                || (app.is_some() && self.app.as_deref() == app)
+                || terms
+                    .iter()
+                    .any(|term| term.to_lowercase() == self.meant.to_lowercase()))
+    }
 }
 
 /// A word of text with where it sits, and the part of it without surrounding
@@ -98,17 +107,31 @@ pub fn corrections(pasted: &str, edited: &str) -> Vec<(String, String)> {
         return Vec::new();
     }
 
-    // Longest common subsequence of words.
+    // Each accepted edit can skip at most MAX_SIDE words on either side.
+    // Any alignment outside this band already has too many changes to learn.
+    // Store only the band and two zero columns for its neighbours.
+    const LIMIT: usize = MAX_GROUPS * MAX_SIDE;
+    const MID: usize = LIMIT + 1;
+    let original_len = a.len();
+    if a.len().abs_diff(b.len()) > LIMIT {
+        return Vec::new();
+    }
+    let prefix = a.iter().zip(&b).take_while(|(old, new)| old == new).count();
+    let (a, b) = (&a[prefix..], &b[prefix..]);
     let (n, m) = (a.len(), b.len());
-    let mut lcs = vec![vec![0u32; m + 1]; n + 1];
+    let mut lcs = vec![[0u32; 2 * MID + 1]; n + 1];
     for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            lcs[i][j] = if a[i] == b[j] {
-                lcs[i + 1][j + 1] + 1
+        for j in (i.saturating_sub(LIMIT)..m.min(i + LIMIT + 1)).rev() {
+            let col = j + MID - i;
+            lcs[i][col] = if a[i] == b[j] {
+                lcs[i + 1][col] + 1
             } else {
-                lcs[i + 1][j].max(lcs[i][j + 1])
+                lcs[i + 1][col - 1].max(lcs[i][col + 1])
             };
         }
+    }
+    if n.max(m) - lcs[0][MID] as usize > LIMIT {
+        return Vec::new();
     }
 
     // Runs of words that differ, as (pasted range, edited range).
@@ -129,7 +152,8 @@ pub fn corrections(pasted: &str, edited: &str) -> Vec<(String, String)> {
         if !in_run {
             (run_i, run_j, in_run) = (i, j, true);
         }
-        if j >= m || (i < n && lcs[i + 1][j] >= lcs[i][j + 1]) {
+        let col = j + MID - i;
+        if j >= m || (i < n && lcs[i + 1][col - 1] >= lcs[i][col + 1]) {
             i += 1;
         } else {
             j += 1;
@@ -155,7 +179,7 @@ pub fn corrections(pasted: &str, edited: &str) -> Vec<(String, String)> {
         }
         groups.push((a[old.clone()].join(" "), b[new.clone()].join(" "), removed, added));
     }
-    if runs.len() > MAX_GROUPS || changed * 2 > n {
+    if runs.len() > MAX_GROUPS || changed * 2 > original_len {
         return Vec::new();
     }
 
@@ -274,12 +298,7 @@ impl Rules {
         let mut usable: Vec<Usable> = self
             .rules
             .iter()
-            .filter(|r| r.active())
-            .filter(|r| {
-                !r.real_word
-                    || (app.is_some() && r.app.as_deref() == app)
-                    || terms.iter().any(|t| t.to_lowercase() == r.meant.to_lowercase())
-            })
+            .filter(|r| r.applies(app, terms))
             .filter_map(|r| {
                 let words: Vec<String> = tokens(&r.heard).iter().map(|t| t.core.to_lowercase()).collect();
                 (!words.is_empty()).then(|| Usable {
@@ -306,6 +325,8 @@ impl Rules {
                     && (0..n).all(|k| {
                         let t = &toks[i + k];
                         lowered[i + k] == rule.words[k]
+                            && !text[t.start..t.core_start].contains(['-', '@', '/', '`', '#', '$', '_'])
+                            && !text[t.core_end..t.end].contains(['/', '`', '_'])
                             // Punctuation between the words of a phrase breaks it.
                             && (k == 0 || t.core_start == t.start)
                             && (k + 1 == n || t.core_end == t.end)
@@ -326,9 +347,10 @@ impl Rules {
         out
     }
 
-    /// What the active rules mean, for models that take a vocabulary.
-    pub fn vocabulary(&self) -> Vec<String> {
-        let mut active: Vec<&Rule> = self.rules.iter().filter(|r| r.active()).collect();
+    /// Hints must obey the same scope as replacements. An out-of-app hint can
+    /// otherwise change the transcript before the correction rules even run.
+    pub fn vocabulary(&self, app: Option<&str>, terms: &[String]) -> Vec<String> {
+        let mut active: Vec<&Rule> = self.rules.iter().filter(|r| r.applies(app, terms)).collect();
         active.sort_by_key(|rule| std::cmp::Reverse(rule.seen));
         let mut out: Vec<String> = Vec::new();
         for rule in active {
@@ -426,6 +448,25 @@ mod tests {
     }
 
     #[test]
+    fn sparse_fixes_in_a_long_take_keep_their_alignment_and_change_budget() {
+        let between = "Please leave the rest of the text as it is. ".repeat(120);
+        let pasted = format!("Open salt. {between}Push to get hub. {between}Use the jason");
+        let edited = format!("Open sawt. {between}Push to GitHub. {between}Use the JSON");
+        assert_eq!(
+            corrections(&pasted, &edited),
+            vec![pair("salt", "sawt"), pair("get hub", "GitHub"), pair("jason", "JSON")]
+        );
+        assert_eq!(
+            corrections(&between, &format!("{between} {}", "more ".repeat(10))),
+            vec![]
+        );
+        assert_eq!(
+            corrections("Please open salt", "Please open sawt"),
+            vec![pair("salt", "sawt")]
+        );
+    }
+
+    #[test]
     fn too_many_fixes_learn_nothing() {
         assert!(
             corrections(
@@ -469,7 +510,7 @@ mod tests {
 
         rules.record("salt", "sawt", Some("com.apple.Terminal"), false).unwrap();
         assert!(!rules.list()[0].active());
-        assert!(rules.vocabulary().is_empty());
+        assert!(rules.vocabulary(Some("com.apple.Terminal"), &[]).is_empty());
 
         rules.record("Salt", "sawt", Some("dev.zed.Zed"), true).unwrap();
         let rule = &rules.list()[0];
@@ -478,7 +519,9 @@ mod tests {
             (2, Some("dev.zed.Zed"), true)
         );
         assert_eq!(rules.list().len(), 1);
-        assert_eq!(rules.vocabulary(), vec!["sawt"]);
+        assert_eq!(rules.vocabulary(Some("dev.zed.Zed"), &[]), vec!["sawt"]);
+        assert!(rules.vocabulary(Some("com.apple.Notes"), &[]).is_empty());
+        assert_eq!(rules.vocabulary(None, &["Sawt".to_owned()]), vec!["sawt"]);
 
         let mut reopened = Rules::open(&path).unwrap();
         assert_eq!(reopened.list(), rules.list());
@@ -516,7 +559,7 @@ mod tests {
             ("sought", "sawt", 3, None, false),
             ("hex", "Hex", 1, None, false),
         ]);
-        assert_eq!(rules.vocabulary(), vec!["JSON", "sawt"]);
+        assert_eq!(rules.vocabulary(None, &[]), vec!["JSON", "sawt"]);
     }
 
     #[test]
@@ -531,6 +574,7 @@ mod tests {
         );
         assert_eq!(rules.apply("salty salt-water", None, &[]), "salty salt-water");
         assert_eq!(rules.apply("use, state", None, &[]), "use, state");
+        assert_eq!(rules.apply("--salt @salt `salt`", None, &[]), "--salt @salt `salt`");
     }
 
     #[test]

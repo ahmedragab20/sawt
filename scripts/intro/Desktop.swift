@@ -84,8 +84,8 @@ struct Desktop {
         let shape = CGPath(roundedRect: key, cornerWidth: 16, cornerHeight: 16, transform: nil)
         if glow > 0 {
             ctx.saveGState()
-            ctx.setShadow(offset: .zero, blur: 46, color: color(0x7FD0D3, 0.7 * CGFloat(glow)))
-            ctx.setFillColor(color(0x7FD0D3, 0.5 * CGFloat(glow)))
+            ctx.setShadow(offset: .zero, blur: 46, color: color(Palette.pane, 0.7 * CGFloat(glow)))
+            ctx.setFillColor(color(Palette.pane, 0.5 * CGFloat(glow)))
             ctx.addPath(shape)
             ctx.fillPath()
             ctx.restoreGState()

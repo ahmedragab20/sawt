@@ -24,6 +24,8 @@ public final class StatusHUD {
     private var lastFrame: CFTimeInterval = 0
     private var isLeaving = false
     private var hideWork: DispatchWorkItem?
+    private let words = CaptionText()
+    private var line = CaptionLine()
 
     /// `plain` asks for the frost used on systems without the water's layers.
     /// Reduce Transparency gets frost too, which follows that setting.
@@ -49,6 +51,12 @@ public final class StatusHUD {
             surface = FrostSurface()
         }
         panel.contentView = surface
+        words.clear()
+        words.wantsLayer = true
+        words.frame = surface.bounds
+        words.autoresizingMask = [.width, .height]
+        words.setAccessibilityElement(false)
+        surface.addSubview(words)
         surface.setAccessibilityElement(true)
         surface.setAccessibilityRole(.staticText)
     }
@@ -58,24 +66,48 @@ public final class StatusHUD {
         hideWork?.cancel()
         meter = level
         follower = LevelFollower()
+        clearWords()
         surface.holdsText = false
         water.become(.pool)
         present("Listening", width: Self.size.width)
+    }
+
+    public func caption(_ speech: String, settled: Bool = true) {
+        guard water.shape == .pool else { return }
+        line.receive(speech, immediately: water.calm, settled: settled)
+        placeWords()
+        // The calm pool goes to sleep between updates.
+        run()
+    }
+
+    private func placeWords() {
+        let text = line.text
+        guard !text.isEmpty else { return }
+        surface.setAccessibilityLabel("Listening, " + text)
+        words.set(text, calm: water.calm)
+    }
+
+    private func clearWords() {
+        words.clear()
+        line = CaptionLine()
     }
 
     /// The water pulls together into one bead while the text is worked out.
     public func transcribing() {
         hideWork?.cancel()
         meter = nil
+        // Fade the words already visible. A provisional ending should never
+        // flash up just because the user let go.
         surface.holdsText = false
         water.become(.bead)
-        present("Transcribing", width: Self.size.width)
+        present(line.text.isEmpty ? "Transcribing" : "Transcribing, " + line.text, width: Self.size.width)
     }
 
     /// Shows `text` in a puddle, for `duration` seconds or until replaced or hidden.
     public func show(_ text: String, for duration: TimeInterval) {
         hideWork?.cancel()
         meter = nil
+        clearWords()
         surface.label.stringValue = text
         surface.holdsText = true
         let room = (area?.width ?? Self.size.width) - puddleClearance
@@ -95,6 +127,7 @@ public final class StatusHUD {
     public func stopListening(transcribing isTranscribing: Bool) {
         switch (water.shape, isTranscribing) {
         case (.pool, true):
+            clearWords()
             transcribing()
         case (.pool, false), (.bead, false):
             hide()
@@ -107,6 +140,8 @@ public final class StatusHUD {
     public func hide() {
         hideWork?.cancel()
         meter = nil
+        line = CaptionLine()
+        surface.setAccessibilityLabel(nil)
         guard panel.isVisible else { return }
         isLeaving = true
         surface.holdsText = false
@@ -167,7 +202,13 @@ public final class StatusHUD {
         lastFrame = now
 
         let heard = meter.map { Double($0()) } ?? 0
+        if water.shape == .pool, line.advance(by: elapsed) { placeWords() }
         water.advance(by: elapsed, level: follower.follow(heard, over: elapsed))
+        words.advance(by: elapsed, matching: surface.label, water: water)
+        if words.hasCollapsed, !line.text.isEmpty {
+            line = CaptionLine()
+            surface.setAccessibilityLabel("Transcribing")
+        }
         draw()
 
         if isLeaving {
@@ -176,6 +217,7 @@ public final class StatusHUD {
                 panel.orderOut(nil)
                 isLeaving = false
                 water.become(.dry)
+                clearWords()
                 stop()
             }
         } else if water.isSettled {

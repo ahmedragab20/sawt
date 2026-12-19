@@ -15,18 +15,12 @@ final class Dictation {
         case failed(String)
     }
 
-    /// How much longer the final transcription waits for the screen to be read.
-    private static let screenWait: TimeInterval = 0.3
-    /// A pause this long while the key is held starts a preview. The engine
-    /// calls less than this a pause, so the two agree that one has begun.
-    private static let previewPause: TimeInterval = 0.3
-    /// How often a hold is checked for a pause.
-    private static let pauseCheck: TimeInterval = 0.1
+    private static let previewCheck: TimeInterval = 0.1
     /// A model unused for this long is parked. Loading it again takes about
     /// 0.15 s and starts with the next hold, so the hold covers it.
     private static let idleLimit: TimeInterval = 300
     /// Read with `log show --last 10m --predicate 'subsystem == "dev.sawt.app"'`.
-    private static let log = Logger(subsystem: "dev.sawt.app", category: "timing")
+    private nonisolated static let log = Logger(subsystem: "dev.sawt.app", category: "timing")
 
     private(set) var status = Status.needsModel {
         didSet { onStatusChange?() }
@@ -49,17 +43,26 @@ final class Dictation {
         recorder: Recorder, engine: SpeechEngine, landing: Landing, end: DispatchWorkItem, released: TimeInterval
     )?
     private var pendingTranscriptions = 0
+    /// Keep delivery in recording order, even if the next draft needs no review.
+    private var delivery: Task<Void, Never>?
+    /// One in-memory recovery slot. Neither the screen nor audio is retained.
+    private(set) var lastDictation: FinishedDictation?
+    private var expiry: DispatchWorkItem?
     private var loadGeneration = 0
-    /// Checks the hold for pauses while the key is down.
-    private var pauseWatch: Timer?
-    /// A preview is waiting or running on `worker`.
-    private var isPreviewing = false
-    /// How much of this hold's voice the last preview covered.
-    private var previewedVoice = 0
+    private var example: Task<Void, Never>?
+    private var previewWatch: Timer?
+    private var schedule = PreviewSchedule()
+    /// At most one preview, even on a slow model. New audio supersedes any
+    /// intermediate updates we missed while it was running.
+    private var previewing: (recorder: Recorder, engine: SpeechEngine, kind: PreviewSchedule.Kind, voiced: Int)?
     /// Parks the model once it has gone unused for `idleLimit`.
     private var parking: DispatchWorkItem?
+    private let memoryPressure = DispatchSource.makeMemoryPressureSource(
+        eventMask: [.normal, .warning, .critical], queue: .main
+    )
+    private var shortOnMemory = false
 
-    private var isBusy: Bool {
+    var isBusy: Bool {
         recorder != nil || pendingTranscriptions > 0
     }
 
@@ -78,6 +81,14 @@ final class Dictation {
         cues.onSound = { [weak self] seconds in
             self?.leaveOut(seconds)
         }
+        memoryPressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.shortOnMemory = !self.memoryPressure.data.intersection([.warning, .critical]).isEmpty
+                if self.shortOnMemory { self.parkWhenIdle() }
+            }
+        }
+        memoryPressure.activate()
     }
 
     /// Loads `id` to replace the current model. The old one stays in place until
@@ -127,7 +138,15 @@ final class Dictation {
         }
     }
 
+    func previewLiveWords() {
+        guard !isBusy else { return }
+        example?.cancel()
+        example = WaterDemo.example(on: hud)
+    }
+
     private func begin() {
+        example?.cancel()
+        example = nil
         // Starting another dictation means the last one's text is done with.
         corrections.check()
         guard recorder == nil else { return }
@@ -153,81 +172,128 @@ final class Dictation {
         self.recorder = recorder
         status = .listening
         hud.listen { recorder.level }
-        cues.play(.start)
+        // A brief tone is ignored by the voice detector. Muting records
+        // silence over the first word if the speaker starts immediately.
+        cues.play(.start, muteMicrophone: false)
         // A parked model loads again while the key is held.
         parking?.cancel()
         worker.async { try? engine.wake() }
         readSurroundings(for: engine)
-        previewedVoice = 0
-        pauseWatch = Timer.scheduledTimer(withTimeInterval: Self.pauseCheck, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.previewAtPause() }
+        schedule = PreviewSchedule()
+        let language = settings.language(for: engine.modelID)
+        previewWatch = Timer.scheduledTimer(withTimeInterval: Self.previewCheck, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.preview(with: engine, language: language) }
         }
     }
 
     /// Starts finding out where this hold's text lands, and gives the engine
     /// the terms it should expect there once that is known.
     private func readSurroundings(for engine: SpeechEngine) {
-        let landing = Landing(app: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        let front = NSWorkspace.shared.frontmostApplication
+        let landing = Landing(app: front?.bundleIdentifier, review: settings.reviewsDictation)
         self.landing = landing
-        guard settings.usesScreenContext else {
-            // Learned rules still go by app.
-            arrived(landing.appOnly, for: landing, engine: engine)
-            return
-        }
+        let pid = front?.processIdentifier
+        let useContext = settings.usesScreenContext
         let allowOCR = settings.readsScreenText
         Task { [weak self] in
-            let snapshot = await ScreenReader.snapshot(allowOCR: allowOCR)
-            self?.arrived(Surroundings(screen: snapshot.text, app: snapshot.app), for: landing, engine: engine)
+            let destination = await Task.detached(priority: .userInitiated) {
+                pid.flatMap { ScreenReader.destination(pid: $0) }
+            }.value
+            landing.destination = destination
+            if destination?.secure == true, self?.landing === landing {
+                self?.cancel()
+                self?.fail("Dictation is disabled in password fields")
+                return
+            }
+            var around = landing.appOnly
+            if useContext, let destination, !landing.cancelled {
+                around.context = await Task.detached(priority: .userInitiated) {
+                    await ScreenReader.snapshot(at: destination, allowOCR: allowOCR) { partial in
+                        // Later reads can still help, but never hold up speech.
+                        landing.update(Surroundings(context: partial, app: landing.appOnly.app))
+                    }
+                }.value
+            }
+            self?.arrived(around, for: landing, engine: engine)
         }
     }
 
     private func arrived(_ around: Surroundings, for landing: Landing, engine: SpeechEngine) {
-        landing.fill(around)
+        landing.update(around)
         // A later hold has its own; this one's would only drop its previews.
         guard self.landing === landing else { return }
         worker.async { engine.setVocabulary(contextTerms(around)) }
     }
 
-    /// Hands the recording so far to the engine once the speaker pauses, so
-    /// most of the transcribing is done before the key comes up.
-    private func previewAtPause() {
-        guard let recorder, let engine, !isPreviewing else { return }
+    private func preview(with engine: SpeechEngine, language: String?, releasing: Bool = false) {
+        guard let recorder, let landing, previewing == nil else { return }
+        // Wait for the password-field check before putting any words on screen.
+        let captions = !releasing && settings.showsLiveWords && landing.destination?.secure == false
         let trail = recorder.heard.trail
-        guard trail.voiced > previewedVoice, trail.quiet(at: Recorder.sampleRate) >= Self.previewPause else { return }
-        let (samples, heard) = recorder.snapshot()
-        previewedVoice = heard.voiced
-        isPreviewing = true
-        let language = settings.language(for: engine.modelID)
+        guard let kind = schedule.next(trail, rate: Recorder.sampleRate, captions: captions, releasing: releasing) else {
+            return
+        }
+        previewing = (recorder, engine, kind, trail.voiced)
+        let appliesEdits = settings.appliesEdits
         worker.async { [self] in
-            engine.preview(samples, language: language)
+            let samples = recorder.snapshot(recentOnly: kind == .live)
+            let words: String?
+            if captions, kind != .checkpoint {
+                let raw = engine.caption(samples, language: language, clean: appliesEdits, paused: kind == .pause)
+                // A pause can return many minutes of text. Only the end
+                // is displayed. Keep context fixes out of the audio cache.
+                words = raw.flatMap { text in
+                    guard !text.isEmpty else { return nil }
+                    return fittingContext(in: String(text.suffix(512)), landing.surroundings)
+                }
+            } else {
+                engine.preview(samples, language: language, clean: appliesEdits, checkpoint: kind == .checkpoint)
+                words = nil
+            }
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self.isPreviewing = false }
+                MainActor.assumeIsolated {
+                    self.previewing = nil
+                    guard self.landing === landing, self.settings.showsLiveWords, let words else { return }
+                    self.hud.caption(words, settled: kind == .pause)
+                }
             }
         }
     }
 
-    private func stopWatchingPauses() {
-        pauseWatch?.invalidate()
-        pauseWatch = nil
+    private func stopPreviews(for recorder: Recorder, cancelled: Bool) {
+        previewWatch?.invalidate()
+        previewWatch = nil
+        if let previewing, previewing.recorder === recorder,
+           cancelled || previewing.kind != .pause || recorder.heard.trail.voiced > previewing.voiced {
+            previewing.engine.stopPreviews()
+        }
+        if cancelled, let engine {
+            worker.async { engine.discardPreviews() }
+        }
     }
 
     private func cancel() {
         guard let recorder else { return }
         _ = recorder.stop()
+        landing?.cancelled = true
+        landing = nil
         self.recorder = nil
-        stopWatchingPauses()
+        stopPreviews(for: recorder, cancelled: true)
         hud.stopListening(transcribing: pendingTranscriptions > 0)
         cues.play(.notice)
         settle()
     }
 
     private func finish() {
-        guard let recorder, let engine else { return }
-        self.recorder = nil
-        stopWatchingPauses()
+        guard let recorder, let engine, let landing else { return }
+        let released = Recorder.now
         let trail = recorder.heard.trail
-        // A preview from before the last words would only hold up the real thing.
-        if isPreviewing, trail.voiced > previewedVoice { engine.stopPreviews() }
+        if previewing == nil, trail.quiet(at: Recorder.sampleRate) >= ReleaseTail.quietBefore {
+            preview(with: engine, language: settings.language(for: engine.modelID), releasing: true)
+        }
+        self.landing = nil
+        self.recorder = nil
+        stopPreviews(for: recorder, cancelled: false)
         hud.transcribing()
         // The tap comes now, and the sound once the microphone has closed, so
         // that the tail doesn't record it.
@@ -241,8 +307,7 @@ final class Dictation {
                 self.cues.play(.step, haptic: false)
             }
         }
-        let released = Recorder.now
-        tail = (recorder, engine, landing ?? .known(Surroundings()), end, released)
+        tail = (recorder, engine, landing, end, released)
         follow(ReleaseTail(trail: trail, rate: Recorder.sampleRate, releasedAt: released), of: recorder, to: end)
     }
 
@@ -265,7 +330,14 @@ final class Dictation {
         guard let tail else { return }
         self.tail = nil
         tail.end.cancel()
-        transcribe(tail.recorder.stop(), with: tail.engine, landing: tail.landing, releasedAt: tail.released)
+        let samples = tail.recorder.stop()
+        // A late syllable invalidates the pause, including one already in
+        // flight when the key came up. Keep every sample for the final pass.
+        if let previewing, previewing.recorder === tail.recorder, previewing.kind == .pause,
+           tail.recorder.heard.trail.voiced > previewing.voiced {
+            previewing.engine.stopPreviews()
+        }
+        transcribe(samples, with: tail.engine, landing: tail.landing, releasedAt: tail.released)
     }
 
     private func transcribe(
@@ -274,62 +346,108 @@ final class Dictation {
         let language = settings.language(for: engine.modelID)
         let appliesEdits = settings.appliesEdits
         let formatsLists = settings.formatsLists
-        let screenWait = Self.screenWait
         worker.async { [self] in
-            let around = landing.surroundings(waitingAtMost: screenWait)
+            let started = Recorder.now
             // The terms set when the screen was read change nothing set again;
             // if it was read too late, or not at all, this hold gets its own here.
-            engine.setVocabulary(contextTerms(around))
+            engine.setVocabulary(contextTerms(landing.surroundings))
             let result = Result {
-                var text = try engine.transcribe(samples, language: language)
-                // Edits first, so a list item taken back with "no wait" never becomes a line.
-                if appliesEdits { text = applyingEdits(in: text) }
-                text = fittingContext(in: text, around)
-                return formatsLists ? formattingLists(in: text) : text
+                let raw = try engine.transcribe(samples, language: language, clean: appliesEdits)
+                // The field or window may have arrived during transcription.
+                let draft = DictationDraft(raw: raw, around: landing.surroundings, appliesEdits: appliesEdits)
+                Self.log.debug("heard \(raw.utf16.count) units, draft \(draft.draft.utf16.count) units")
+                return draft
             }
+            let drafted = Recorder.now
+            let seconds = Double(samples.count) / Recorder.sampleRate
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self.deliver(result)
-                    let seconds = Double(samples.count) / Recorder.sampleRate
-                    Self.log.notice(
-                        "\(Int((Recorder.now - released) * 1000)) ms from release to text, \(seconds, format: .fixed(precision: 1)) s recorded"
-                    )
+                    let previous = self.delivery
+                    self.delivery = Task {
+                        await previous?.value
+                        Self.log.notice("""
+                            tail and queue \(Int((started - released) * 1000)) ms, \
+                            speech and draft \(Int((drafted - started) * 1000)) ms, \
+                            delivery queue \(Int((Recorder.now - drafted) * 1000)) ms
+                            """)
+                        await self.deliver(result, landing: landing, language: language, formatsLists: formatsLists)
+                        Self.log.notice(
+                            "\(Int((Recorder.now - released) * 1000)) ms from release to text, \(seconds, format: .fixed(precision: 1)) s recorded"
+                        )
+                    }
                 }
             }
         }
     }
 
-    private func deliver(_ result: Result<String, Error>) {
-        pendingTranscriptions -= 1
-        switch result {
-        // A take that lands during the next hold stays out of its way, on the glass and under the finger.
-        case let .success(text) where text.isEmpty:
-            if !isBusy {
-                hud.show("No speech heard", for: 1.5)
-                cues.play(.notice)
+    private func deliver(
+        _ result: Result<DictationDraft, Error>, landing: Landing, language: String?, formatsLists: Bool
+    ) async {
+        defer {
+            pendingTranscriptions -= 1
+            if pendingTranscriptions == 0 { delivery = nil }
+            settle()
+        }
+        guard landing.destination?.secure != true else {
+            fail("Dictation is disabled in password fields")
+            return
+        }
+        do {
+            let draft = try result.get()
+            let started = Recorder.now
+            let finished = await draft.finish(
+                reviewer: landing.reviewer, language: language, formatsLists: formatsLists
+            )
+            let ready = Recorder.now
+            guard !finished.text.isEmpty else {
+                if recorder == nil && pendingTranscriptions == 1 {
+                    hud.show("No speech heard", for: 1.5)
+                    cues.play(.notice)
+                }
+                return
             }
-        case let .success(text):
-            corrections.paste(text)
-            // Takes the bead away, not an earlier take's error.
-            if !isBusy {
+            remember(finished)
+            defer {
+                Self.log.notice("""
+                    \(finished.review, privacy: .public) in \(Int((ready - started) * 1000)) ms, \
+                    paste attempt \(Int((Recorder.now - ready) * 1000)) ms
+                    """)
+            }
+            guard let destination = landing.destination,
+                  await corrections.paste(finished.text, into: destination)
+            else {
+                fail("Paste paused · Copy Last Dictation from sawt")
+                return
+            }
+            if recorder == nil && pendingTranscriptions == 1 {
                 hud.stopListening(transcribing: false)
                 cues.play(.success)
             }
-        case let .failure(error):
+        } catch {
             fail(error.localizedDescription)
         }
-        settle()
+    }
+
+    private func remember(_ finished: FinishedDictation) {
+        expiry?.cancel()
+        lastDictation = finished
+        let expire = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.lastDictation = nil }
+        }
+        expiry = expire
+        DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: expire)
     }
 
     /// Says what went wrong on the glass, under the finger, and out loud.
     private func fail(_ message: String, for duration: TimeInterval = 4) {
+        example?.cancel()
         hud.show(message, for: duration)
-        cues.play(.failure)
+        // An earlier paste can fail while the next hold is already recording.
+        // Its error sound would mute part of the new utterance.
+        cues.play(.failure, sound: recorder == nil && tail == nil)
     }
 
-    /// Keeps sawt's own sounds out of what the microphone records, as `seconds`
-    /// of silence from now. Users start speaking once they've heard the cue, so
-    /// the start's sound costs no words.
+    /// Keeps other feedback out of an open microphone.
     private func leaveOut(_ seconds: TimeInterval) {
         // Allows for the speaker's and the microphone's delays.
         let span = seconds + 0.05
@@ -352,6 +470,11 @@ final class Dictation {
     private func parkWhenIdle() {
         parking?.cancel()
         guard let engine, !isBusy else { return }
+        if shortOnMemory {
+            worker.async { engine.park() }
+            Self.log.notice("idle model parked under memory pressure")
+            return
+        }
         let park = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, !self.isBusy, self.engine === engine else { return }
@@ -370,29 +493,23 @@ private final class Landing: @unchecked Sendable {
     let appOnly: Surroundings
     private var around: Surroundings
     private let lock = NSLock()
-    private let read = DispatchSemaphore(value: 0)
 
-    init(app: String?) {
+    let reviewer: LocalReview?
+    @MainActor var destination: PasteDestination?
+    @MainActor var cancelled = false
+
+    init(app: String?, review: Bool) {
+        reviewer = review ? LocalReview() : nil
         appOnly = Surroundings(app: app)
         around = appOnly
     }
 
-    /// One with nothing left to read.
-    static func known(_ around: Surroundings) -> Landing {
-        let landing = Landing(app: around.app)
-        landing.fill(around)
-        return landing
-    }
-
-    func fill(_ around: Surroundings) {
+    func update(_ around: Surroundings) {
         lock.withLock { self.around = around }
-        read.signal()
     }
 
-    /// What is known, after waiting up to `limit` for the screen if it hasn't
-    /// been read yet. Blocks; call once, off the main thread.
-    func surroundings(waitingAtMost limit: TimeInterval) -> Surroundings {
-        _ = read.wait(timeout: .now() + limit)
-        return lock.withLock { around }
+    /// Context is optional. The destination check before pasting is separate.
+    var surroundings: Surroundings {
+        lock.withLock { around }
     }
 }

@@ -244,6 +244,53 @@ pub unsafe extern "C" fn sawt_engine_preview(
     });
 }
 
+/// Prepare only closed chunks of the recording during continuous speech.
+///
+/// # Safety
+/// As for [`sawt_engine_preview`], including the same thread and full audio.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_engine_checkpoint(
+    engine: *mut SawtEngine,
+    samples: *const f32,
+    count: usize,
+    language: *const c_char,
+) {
+    let _ = guarded(ptr::null_mut(), || {
+        // SAFETY: only the engine field is borrowed, as for a live caption.
+        unsafe { (*engine).engine.checkpoint(pcm(samples, count), from_c(language)?) }
+    });
+}
+
+/// Returns provisional words, or null if the preview failed. During a pause
+/// the caller supplies the whole take, otherwise just the latest audio.
+///
+/// # Safety
+/// As for [`sawt_engine_transcribe`], from the same thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_engine_caption(
+    engine: *mut SawtEngine,
+    samples: *const f32,
+    count: usize,
+    language: *const c_char,
+    paused: bool,
+) -> *mut c_char {
+    guarded(ptr::null_mut(), || {
+        // SAFETY: only the engine field is borrowed. Pointers obey the caller contract.
+        unsafe { (*engine).engine.caption(pcm(samples, count), from_c(language)?, paused) }
+    })
+    .map_or(ptr::null_mut(), |text| to_c(&text))
+}
+
+/// Forget the cancelled take and allow previews on the next one.
+///
+/// # Safety
+/// A live engine on the same thread as [`sawt_engine_transcribe`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_engine_discard_previews(engine: *mut SawtEngine) {
+    // SAFETY: only the engine field is borrowed, under the caller's contract.
+    unsafe { (*engine).engine.discard_previews() };
+}
+
 /// Ends the preview that is running and skips the ones still waiting, until
 /// the next [`sawt_engine_transcribe`]. Call it when a preview no longer covers
 /// what was said, so the transcription doesn't wait behind it. Unlike the other
@@ -296,6 +343,49 @@ pub unsafe extern "C" fn sawt_apply_edits(text: *const c_char, error: *mut *mut 
         Ok(edits::apply(text))
     })
     .map_or(ptr::null_mut(), |text| to_c(&text))
+}
+
+/// The same word error count used by `sawt eval`. Negative if there is no
+/// reference to score against.
+///
+/// # Safety
+/// Both arguments must be null or valid NUL-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_word_errors(reference: *const c_char, text: *const c_char) -> i32 {
+    guarded(ptr::null_mut(), || {
+        // SAFETY: guaranteed by this function's contract.
+        let reference = unsafe { from_c(reference) }?.unwrap_or_default();
+        let text = unsafe { from_c(text) }?.unwrap_or_default();
+        let score = crate::wer::score(reference, text);
+        Ok(if score.reference_words == 0 {
+            -1
+        } else {
+            score.errors() as i32
+        })
+    })
+    .unwrap_or(-1)
+}
+
+/// Selects native disfluency removal on models with a clean transcript style.
+///
+/// # Safety
+/// `engine` must come from [`sawt_engine_load`]. Same thread as [`sawt_engine_transcribe`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_engine_set_clean(engine: *mut SawtEngine, clean: bool) {
+    // SAFETY: the caller owns the engine queue. The separate stop token can
+    // still be used concurrently.
+    let engine = unsafe { &mut (*engine).engine };
+    engine.set_clean(clean);
+}
+
+/// Check the model before reading and encoding a list of terms.
+///
+/// # Safety
+/// A live engine on the transcription thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_engine_takes_vocabulary(engine: *const SawtEngine) -> bool {
+    // SAFETY: only the engine field is read. The other field can be used to stop a preview.
+    unsafe { (*engine).engine.takes_vocabulary() }
 }
 
 /// Tells a model that takes a vocabulary (Whisper, Qwen3-ASR) which terms to
@@ -355,8 +445,11 @@ pub unsafe extern "C" fn sawt_context_terms(context_json: *const c_char, error: 
     guarded(error, || {
         // SAFETY: guaranteed by this function's contract.
         let around = unsafe { surroundings(context_json) }?;
-        let mut terms = learned().map(|rules| rules.vocabulary()).unwrap_or_default();
-        for term in context::terms(&around.screen) {
+        let screen = context::terms(&around.screen);
+        let mut terms = learned()
+            .map(|rules| rules.vocabulary(around.app.as_deref(), &screen))
+            .unwrap_or_default();
+        for term in screen {
             if !terms.contains(&term) {
                 terms.push(term);
             }
@@ -364,6 +457,35 @@ pub unsafe extern "C" fn sawt_context_terms(context_json: *const c_char, error: 
         Ok(serde_json::to_string(&terms).expect("terms serialize"))
     })
     .map_or(ptr::null_mut(), |json| to_c(&json))
+}
+
+/// Validates suggested edits against the original speech, draft, and context.
+/// No model-generated full text crosses the insertion boundary.
+///
+/// # Safety
+/// All arguments must be valid NUL-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_review(
+    draft: *const c_char,
+    speech: *const c_char,
+    screen: *const c_char,
+    edits_json: *const c_char,
+) -> *mut c_char {
+    #[derive(Deserialize)]
+    struct Review {
+        edits: Vec<context::review::Edit>,
+    }
+    guarded(ptr::null_mut(), || {
+        // SAFETY: guaranteed by this function's contract.
+        let (draft, speech, screen, json) =
+            unsafe { (from_c(draft)?, from_c(speech)?, from_c(screen)?, from_c(edits_json)?) };
+        let (Some(draft), Some(speech), Some(screen), Some(json)) = (draft, speech, screen, json) else {
+            return Err(Error::Manifest("missing review input".to_owned()));
+        };
+        let review: Review = serde_json::from_str(json).map_err(|error| Error::Manifest(error.to_string()))?;
+        Ok(context::review::apply(draft, speech, screen, &review.edits))
+    })
+    .map_or(ptr::null_mut(), |text| to_c(&text))
 }
 
 /// Fits a transcript to where it lands: applies learned rules, then puts terms
@@ -389,7 +511,12 @@ pub unsafe extern "C" fn sawt_fit_context(
             Some(rules) => rules.apply(text, around.app.as_deref(), &terms),
             None => text.to_owned(),
         };
-        Ok(context::fit(&text, &terms, &around.screen))
+        Ok(context::fit_in_app(
+            &text,
+            &terms,
+            &around.screen,
+            around.app.as_deref(),
+        ))
     })
     .map_or(ptr::null_mut(), |text| to_c(&text))
 }
@@ -509,6 +636,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_voice_comparison_scores_words_but_never_an_empty_reference() {
+        // SAFETY: static C strings valid for the call.
+        unsafe {
+            assert_eq!(sawt_word_errors(c"Hi, Sam!".as_ptr(), c"hi sam".as_ptr()), 0);
+            assert_eq!(sawt_word_errors(c"Do not merge".as_ptr(), c"Do merge".as_ptr()), 1);
+            assert_eq!(sawt_word_errors(c"…".as_ptr(), c"hello".as_ptr()), -1);
+        }
+    }
+
+    #[test]
     fn errors_reach_the_out_pointer_and_panics_do_not_unwind_into_c() {
         let mut error: *mut c_char = ptr::null_mut();
         let result: Option<()> = guarded(&mut error, || Err(Error::Cancelled));
@@ -563,6 +700,22 @@ mod tests {
         assert_eq!(value, "Meet at 4 pm.\nThanks");
         // SAFETY: returned by this library and not yet freed.
         unsafe { sawt_string_free(text) };
+    }
+
+    #[test]
+    fn review_uses_only_checked_spans_and_rejects_free_form_output() {
+        let draft = c"Fix the cash. Do not deploy.";
+        let review = |json: &CStr| {
+            // SAFETY: all arguments are valid C strings for the call.
+            unsafe { sawt_review(draft.as_ptr(), draft.as_ptr(), c"cache".as_ptr(), json.as_ptr()) }
+        };
+        assert!(review(c"Deploy now.").is_null());
+        let text = review(cr#"{"edits":[{"from":"cash","to":"cache"},{"from":"not","to":"now"}]}"#);
+        assert!(!text.is_null());
+        // SAFETY: returned non-null by this library, freed after the copy.
+        let value = unsafe { CStr::from_ptr(text).to_owned() };
+        unsafe { sawt_string_free(text) };
+        assert_eq!(value.as_c_str(), c"Fix the cache. Do not deploy.");
     }
 
     #[test]

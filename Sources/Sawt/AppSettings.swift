@@ -5,6 +5,12 @@ import Foundation
 final class AppSettings {
     private let defaults = UserDefaults.standard
 
+    /// Show provisional words in the water while Option is held.
+    var showsLiveWords: Bool {
+        get { defaults.object(forKey: "showsLiveWords") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "showsLiveWords") }
+    }
+
     var selectedModel: String? {
         get { defaults.string(forKey: "selectedModel") }
         set { defaults.set(newValue, forKey: "selectedModel") }
@@ -14,6 +20,13 @@ final class AppSettings {
     var appliesEdits: Bool {
         get { defaults.object(forKey: "appliesEdits") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "appliesEdits") }
+    }
+
+    /// Extra model inference adds a noticeable pause after release. The fast
+    /// spelling and context checks run without it.
+    var reviewsDictation: Bool {
+        get { defaults.bool(forKey: "reviewsDictation") }
+        set { defaults.set(newValue, forKey: "reviewsDictation") }
     }
 
     /// On unless turned off in the menu.
@@ -42,7 +55,7 @@ final class AppSettings {
     }
 
     /// Reads the focused window's text from a capture (needs Screen Recording)
-    /// when Accessibility gives none. Off unless turned on in the menu.
+    /// when Accessibility gives little context. Off unless turned on in the menu.
     var readsScreenText: Bool {
         get { defaults.object(forKey: "readsScreenText") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "readsScreenText") }

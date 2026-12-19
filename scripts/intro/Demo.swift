@@ -1,7 +1,8 @@
 import AppKit
 
-/// sawt at work: hold Option, speak, let go, and the text lands. The water is the
-/// app's own `WaterModel`, so it moves exactly as it does on a real screen.
+/// Reuse the app's water and text rendering. The script supplies the words
+/// and their timing for each take.
+@MainActor
 final class Demo {
     static let hud = CGPoint(x: 960, y: 958)
     static let hudScale: CGFloat = 1.5
@@ -19,6 +20,8 @@ final class Demo {
     private let captions: [TextLine]
     private let texts: [TextLine]
     private let voices: [[Syllable]]
+    private let words = CaptionText(frame: CGRect(x: 0, y: 0, width: 460, height: 140))
+    private let label = NSTextField(labelWithString: "")
     private var water = WaterModel()
     private var follower = LevelFollower()
     private var last: Double?
@@ -26,6 +29,7 @@ final class Demo {
     init(scale: CGFloat, backdrop: CGImage) {
         self.backdrop = backdrop
         desktop = Desktop(scale: scale)
+        label.textColor = .white
         captions = Timeline.captions.map { TextLine($0.text, size: 46, weight: .semibold, color: color(0xFFFFFF), tracking: -0.6) }
         texts = Timeline.takes.map { TextLine($0.text, size: $0.rightToLeft ? 44 : 40, color: color(0x2A3338)) }
         voices = Timeline.takes.enumerated().map { index, take in
@@ -89,8 +93,18 @@ final class Demo {
         }
         let step = last.map { min(max(t - $0, 0), 0.1) } ?? 0
         last = t
+        if shape == .pool, water.shape != .pool { words.clear() }
         water.become(shape)
+        if shape == .pool, let index {
+            let take = Timeline.takes[index]
+            let tokens = take.text.split(separator: " ")
+            let progress = Ease.span(t, take.listen, take.keyUp - take.listen - 0.35)
+            let count = Int(progress * Double(tokens.count))
+            let phrase = tokens.prefix(count).joined(separator: " ")
+            words.set(phrase, calm: false)
+        }
         water.advance(by: step, level: follower.follow(level, over: step))
+        words.advance(by: step, matching: label, water: water)
 
         desktop.drawMenuBar(in: ctx, water: menu)
         desktop.drawWindow(in: ctx)
@@ -98,20 +112,31 @@ final class Demo {
         desktop.drawKey(in: ctx, pressed: pressed, glow: glow)
         drawCaptions(t, in: frame)
 
-        let blobs = water.blobs.filter { $0.halfWidth > 0.5 && $0.halfHeight > 0.5 }
-        if !blobs.isEmpty {
-            let k = Self.hudScale, c = Self.hud
-            frame.water(bounds: CGRect(x: c.x - 330, y: c.y - 110, width: 660, height: 260), dome: 21, bend: 1.15, opacity: opacity) { mask in
-                for b in blobs {
-                    let rect = CGRect(
-                        x: c.x + CGFloat(b.x - b.halfWidth) * k, y: c.y - CGFloat(b.y + b.halfHeight) * k,
-                        width: CGFloat(b.halfWidth * 2) * k, height: CGFloat(b.halfHeight * 2) * k
-                    )
-                    let radius = min(rect.width, rect.height) / 2
-                    mask.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        if shape != .dry {
+            let blobs = water.blobs
+            let k = Self.hudScale
+            let rect = CGRect(x: Self.hud.x - words.bounds.midX * k, y: Self.hud.y - words.bounds.midY * k,
+                              width: words.bounds.width * k, height: words.bounds.height * k)
+            let transform = CGAffineTransform(translationX: rect.minX, y: rect.maxY).scaledBy(x: k, y: -k)
+            frame.water(bounds: rect, dome: 16 * k, bend: 1.15, opacity: opacity) { mask in
+                mask.concatenate(transform)
+                for b in blobs where min(b.halfWidth, b.halfHeight) >= 3.5 {
+                    let drop = CGRect(x: words.bounds.midX + b.x - b.halfWidth,
+                                      y: words.bounds.midY + b.y - b.halfHeight,
+                                      width: 2 * b.halfWidth, height: 2 * b.halfHeight)
+                    let radius = min(b.halfWidth, b.halfHeight)
+                    mask.addPath(CGPath(roundedRect: drop, cornerWidth: radius, cornerHeight: radius, transform: nil))
                     mask.fillPath()
                 }
             }
+            ctx.saveGState()
+            ctx.concatenate(transform)
+            ctx.setAlpha(opacity)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            words.draw(words.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            ctx.restoreGState()
         }
 
         let dark = max(1 - arrive, leave)
@@ -145,7 +170,7 @@ final class Demo {
         }
         let on = (t - lastMove).truncatingRemainder(dividingBy: 1.06) < 0.58
         if on {
-            frame.ctx.setFillColor(color(Palette.teal))
+            frame.ctx.setFillColor(color(Palette.ink))
             frame.ctx.fill(CGRect(x: caret.x, y: caret.y - 38, width: 3, height: 48))
         }
     }
