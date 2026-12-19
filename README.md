@@ -110,12 +110,20 @@ Sawt checks them against the draft, original wording and context. It rejects amb
 negations and unsupported rewrites. It can still miss or misinterpret a word. The menu shows the last review
 outcome. If the model is unavailable, fails or runs out of time, sawt keeps the draft.
 
-Before pasting, sawt checks the frontmost process and the window, field and selection information the app
-exposes. It avoids known password fields. If the destination changes, use **Copy Last Dictation** in the
-menu, then paste where you want it. **Copy Original Transcript** recovers the speech model's version when
-it differs. When native cleanup is enabled, that version already includes the model's own edits.
-These two versions of the latest dictation stay in memory for five minutes or until replaced.
-Audio and screen captures are never saved.
+### If your text doesn't appear
+
+Sawt checks the app, window, field and selection before pasting. It avoids known password fields.
+In a read-only Rex terminal pane, incoming output can move the reported cursor without changing
+where a paste goes. Sawt allows that movement if the same pane is focused and no text is selected.
+
+If sawt pauses a paste, click the field where you want the words, then click **Insert** in the
+**Dictation ready** notice. Or click **Copy** and press ⌘V yourself. The notice stays for 30 seconds.
+The sawt menu also has **Insert Last Dictation**, **Copy Last Dictation** and, when needed,
+**Earlier Unpasted Dictations**. Choose **Copy Original Transcript** for the model's own version
+when it differs from the finished text.
+
+Sawt keeps the latest result and any earlier unpasted results in memory, up to five total.
+Each expires after five minutes. Audio and screen captures are never saved.
 
 ## Spoken lists
 

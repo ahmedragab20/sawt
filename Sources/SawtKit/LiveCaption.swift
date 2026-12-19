@@ -12,25 +12,27 @@ public struct PreviewSchedule: Sendable {
     public init() {}
 
     public mutating func next(_ trail: VoiceTrail, rate: Double, captions: Bool, releasing: Bool = false) -> Kind? {
-        guard trail.voiced > lastPause else { return nil }
+        let newSpeech = trail.voiced > lastPause
         let quiet = trail.quiet(at: rate)
         // At key-up the microphone can still be delivering its last buffer.
         // Start a missed pause preview while that buffer is on its way.
-        if quiet >= (releasing ? ReleaseTail.quietBefore : 0.3) {
+        if newSpeech, quiet >= (releasing ? ReleaseTail.quietBefore : 0.3) {
             lastPause = trail.voiced
             lastFull = trail.samples
+            if captions && !releasing { lastLive = trail.signal }
             return .pause
         }
-        guard !releasing, quiet < 0.1 else { return nil }
+        guard !releasing, !newSpeech || quiet < 0.1 else { return nil }
         // The engine splits at pauses within a 25-second window. Once
         // speech can span two chunks, look for finished chunks during a
         // continuous hold too. Never run a full pass on every live update.
-        if Double(trail.voiced) >= 26 * rate, Double(trail.voiced - lastFull) >= 6 * rate {
+        if newSpeech, Double(trail.voiced) >= 26 * rate, Double(trail.voiced - lastFull) >= 6 * rate {
             lastFull = trail.samples
             return .checkpoint
         }
-        guard captions, trail.voiced > lastLive,
-              Double(trail.samples - max(lastLive, lastPause)) >= 0.55 * rate else { return nil }
+        // A pause while the password check was pending didn't show words.
+        // Let the first permitted live window cover that phrase as well.
+        guard captions, trail.signal > lastLive, Double(trail.samples - lastLive) >= 0.55 * rate else { return nil }
         lastLive = trail.samples
         return .live
     }

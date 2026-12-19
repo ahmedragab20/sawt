@@ -215,10 +215,7 @@ impl Engine {
         if pcm.is_empty() || self.stop_previews.is_cancelled() {
             return Ok(String::new());
         }
-        if paused && self.vad.is_some() {
-            if !self.prepare_preview(pcm, language, true)? {
-                return Ok(String::new());
-            }
+        if paused && self.vad.is_some() && self.prepare_preview(pcm, language, true)? {
             return Ok(self
                 .previews
                 .iter()
@@ -226,6 +223,9 @@ impl Engine {
                 .collect::<Vec<_>>()
                 .join(" "));
         }
+        // A quiet buffer isn't necessarily the end of speech. Show a
+        // provisional ending even when the last chunk isn't reusable yet.
+        let pcm = &pcm[pcm.len().saturating_sub(6 * SAMPLE_RATE)..];
         let language = self.entry.language_hint(language)?;
         let recent = match self.preview_speech(pcm)? {
             Some(speech) => match planned(&speech, pcm.len()).last() {

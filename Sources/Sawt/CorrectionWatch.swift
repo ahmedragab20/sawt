@@ -8,7 +8,7 @@ import SawtKit
 final class CorrectionWatch {
     /// A paste left this long unchecked is too old to say what was fixed.
     private static let maxAge: TimeInterval = 600
-    private static let log = Logger(subsystem: "dev.sawt.app", category: "learning")
+    private nonisolated static let log = Logger(subsystem: "dev.sawt.app", category: "learning")
 
     private struct Watch {
         let field: FieldState
@@ -43,11 +43,17 @@ final class CorrectionWatch {
             last.element == destination.element && last.selection == destination.selection ? last.count : nil
         }
         let (current, field) = await Task.detached(priority: .userInitiated) { () -> (PasteDestination?, FieldState?) in
-            guard let current = ScreenReader.destination(pid: destination.pid),
-                  destination.permits(current, previousInsertion: advance) else {
+            guard let current = ScreenReader.destination(pid: destination.pid) else {
+                Self.log.notice("Paste paused: destination unavailable")
                 return (nil, nil)
             }
-            return (current, learn || joinProse ? ScreenReader.field(at: current) : nil)
+            if let mismatch = destination.mismatch(with: current, previousInsertion: advance) {
+                Self.log.notice("Paste paused: \(mismatch.rawValue, privacy: .public) changed")
+                return (nil, nil)
+            }
+            // Scrollback isn't the text being edited. Never infer spaces
+            // or learn corrections from terminal output.
+            return (current, !current.terminalBuffer && (learn || joinProse) ? ScreenReader.field(at: current) : nil)
         }.value
         guard let current else { return false }
         // A previous hold may have pasted while this one was recording.
@@ -66,7 +72,10 @@ final class CorrectionWatch {
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier == destination.pid,
               Paster.paste(insertion, pid: destination.pid)
-        else { return false }
+        else {
+            Self.log.notice("Paste paused: focus or clipboard changed, or shortcut unavailable")
+            return false
+        }
         lastPaste = (current.element, current.selection, insertion.utf16.count)
         if settings.learnsCorrections, let field {
             watch = Watch(field: field, pasted: insertion, app: front.bundleIdentifier, at: Date())

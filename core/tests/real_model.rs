@@ -131,6 +131,13 @@ fn live_words_arrive_mid_sentence_without_committing_a_guess() {
     let words = engine.caption(middle, None, false).unwrap();
     assert!(words.to_lowercase().contains("send"), "heard: {words}");
     assert!(!words.to_lowercase().contains("friday"));
+    // The level meter can call a pause before the speech detector does.
+    // Still show the words without caching a cut-off ending for release.
+    let early_pause = engine.caption(middle, None, true).unwrap();
+    assert!(
+        early_pause.to_lowercase().contains("send"),
+        "early pause: {early_pause}"
+    );
     let result = engine.transcribe(&clip, None).unwrap();
     assert_eq!(result.text, final_text);
     assert_eq!(result.previewed, 0);

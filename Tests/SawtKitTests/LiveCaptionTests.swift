@@ -29,6 +29,42 @@ import Testing
         #expect(schedule.next(voice, rate: 1000, captions: false) == .pause)
     }
 
+    @Test func aQuietVoiceCanReachTheModelWithoutMovingTheReleaseThreshold() {
+        var schedule = PreviewSchedule()
+        var voice = VoiceTrail()
+        voice.add(600, level: 0.04)
+        #expect(voice.voiced == 0)
+        #expect(schedule.next(voice, rate: 1000, captions: false) == nil)
+        #expect(schedule.next(voice, rate: 1000, captions: true) == .live)
+        voice.add(700, level: 0)
+        #expect(schedule.next(voice, rate: 1000, captions: true) == nil)
+        voice.add(100, level: 0.04)
+        #expect(schedule.next(voice, rate: 1000, captions: true, releasing: true) == nil)
+        #expect(schedule.next(voice, rate: 1000, captions: true) == .live)
+    }
+
+    @Test func aBufferBelowTheMeterFloorStillGetsAListenButDigitalSilenceDoesNot() {
+        var schedule = PreviewSchedule()
+        var voice = VoiceTrail()
+        voice.add([Float](repeating: 0, count: 1000))
+        #expect(schedule.next(voice, rate: 1000, captions: true) == nil)
+        let level = voice.add((0..<600).map { Float(0.002) * sin(Float($0) * 0.2) })
+        #expect(level == 0)
+        #expect(voice.voiced == 0)
+        #expect(schedule.next(voice, rate: 1000, captions: true) == .live)
+    }
+
+    @Test func aShortPhraseIsStillVisibleWhenTheFieldCheckFinishesDuringAPause() {
+        var schedule = PreviewSchedule()
+        var voice = VoiceTrail()
+        voice.add(450, level: 1)
+        voice.add(350, level: 0)
+        #expect(schedule.next(voice, rate: 1000, captions: false) == .pause)
+        #expect(schedule.next(voice, rate: 1000, captions: true) == .live)
+        voice.add(800, level: 0)
+        #expect(schedule.next(voice, rate: 1000, captions: true) == nil)
+    }
+
     @Test(arguments: [true, false])
     func uninterruptedSpeechPreparesFinishedChunksWithoutCrowdingOutWords(captions: Bool) {
         var schedule = PreviewSchedule()

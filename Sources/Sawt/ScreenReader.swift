@@ -30,7 +30,8 @@ enum ScreenReader {
     /// Bind both the read and the eventual paste to the frontmost process at
     /// key down. Never substitute the app that happens to be frontmost later.
     static func destination(pid: pid_t) -> PasteDestination? {
-        guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+        guard AXIsProcessTrusted(), let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier == pid else {
             return nil
         }
         let app = AXUIElementCreateApplication(pid)
@@ -41,8 +42,18 @@ enum ScreenReader {
         let secure = field.map(isSecure) ?? false
         return PasteDestination(
             pid: pid, window: window, element: field, secure: secure,
-            selection: secure ? nil : field.flatMap(selectedRange)
+            selection: secure ? nil : field.flatMap(selectedRange),
+            terminalBuffer: !secure && front.bundleIdentifier == "com.superlogical.rex"
+                && field.map(isTerminalBuffer) == true
         )
+    }
+
+    /// Rex also has ordinary editable controls, such as search fields.
+    private static func isTerminalBuffer(_ element: AXUIElement) -> Bool {
+        guard attribute(kAXRoleAttribute, of: element) as? String == kAXTextAreaRole else { return false }
+        var writable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &writable) == .success
+            && !writable.boolValue
     }
 
     static func field(at destination: PasteDestination) -> FieldState? {
@@ -156,14 +167,18 @@ enum ScreenReader {
 
     // MARK: - Accessibility
 
-    private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+    private static func attribute(_ name: String, of element: AXUIElement, retryBusy: Bool = false) -> CFTypeRef? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value
+        let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        // A busy app can miss one short AX deadline. Retry on the same
+        // element only for a timeout, never for a different focus or value.
+        if result == .cannotComplete, retryBusy { return attribute(name, of: element) }
+        return result == .success ? value : nil
     }
 
     private static func element(_ name: String, of element: AXUIElement) -> AXUIElement? {
-        guard let value = attribute(name, of: element), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        guard let value = attribute(name, of: element, retryBusy: true),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
     }
 
@@ -178,7 +193,7 @@ enum ScreenReader {
     }
 
     private static func selectedRange(of element: AXUIElement) -> NSRange? {
-        guard let value = attribute(kAXSelectedTextRangeAttribute, of: element),
+        guard let value = attribute(kAXSelectedTextRangeAttribute, of: element, retryBusy: true),
               CFGetTypeID(value) == AXValueGetTypeID()
         else { return nil }
         let axValue = value as! AXValue

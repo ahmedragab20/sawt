@@ -45,9 +45,11 @@ final class Dictation {
     private var pendingTranscriptions = 0
     /// Keep delivery in recording order, even if the next draft needs no review.
     private var delivery: Task<Void, Never>?
-    /// One in-memory recovery slot. Neither the screen nor audio is retained.
-    private(set) var lastDictation: FinishedDictation?
-    private var expiry: DispatchWorkItem?
+    private(set) var history = DictationHistory()
+    var lastDictation: DictationHistory.Entry? { history.entries.first }
+    private let notice = PasteNotice()
+    private var pendingNotice: Int?
+    private var inserting = false
     private var loadGeneration = 0
     private var example: Task<Void, Never>?
     private var previewWatch: Timer?
@@ -140,6 +142,7 @@ final class Dictation {
 
     func previewLiveWords() {
         guard !isBusy else { return }
+        notice.dismiss()
         example?.cancel()
         example = WaterDemo.example(on: hud)
     }
@@ -160,6 +163,8 @@ final class Dictation {
             fail("Allow microphone access for sawt", for: 3)
             return
         }
+        // Resolve focus while the microphone opens, before showing any UI.
+        let landing = Landing(front: NSWorkspace.shared.frontmostApplication, review: settings.reviewsDictation)
         let recorder = Recorder()
         let asked = Recorder.now
         do {
@@ -169,6 +174,7 @@ final class Dictation {
             return
         }
         Self.log.notice("microphone on in \(Int((Recorder.now - asked) * 1000)) ms")
+        notice.dismiss()
         self.recorder = recorder
         status = .listening
         hud.listen { recorder.level }
@@ -178,33 +184,32 @@ final class Dictation {
         // A parked model loads again while the key is held.
         parking?.cancel()
         worker.async { try? engine.wake() }
-        readSurroundings(for: engine)
+        readSurroundings(for: engine, landing: landing)
         schedule = PreviewSchedule()
         let language = settings.language(for: engine.modelID)
-        previewWatch = Timer.scheduledTimer(withTimeInterval: Self.previewCheck, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: Self.previewCheck, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.preview(with: engine, language: language) }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        previewWatch = timer
     }
 
     /// Starts finding out where this hold's text lands, and gives the engine
     /// the terms it should expect there once that is known.
-    private func readSurroundings(for engine: SpeechEngine) {
-        let front = NSWorkspace.shared.frontmostApplication
-        let landing = Landing(app: front?.bundleIdentifier, review: settings.reviewsDictation)
+    private func readSurroundings(for engine: SpeechEngine, landing: Landing) {
         self.landing = landing
-        let pid = front?.processIdentifier
         let useContext = settings.usesScreenContext
         let allowOCR = settings.readsScreenText
         Task { [weak self] in
-            let destination = await Task.detached(priority: .userInitiated) {
-                pid.flatMap { ScreenReader.destination(pid: $0) }
-            }.value
-            landing.destination = destination
+            let destination = await landing.focus.value
             if destination?.secure == true, self?.landing === landing {
                 self?.cancel()
                 self?.fail("Dictation is disabled in password fields")
                 return
             }
+            // A completed check can find no paste target at all. The user
+            // can still see their words and choose where to insert them.
+            landing.allowsCaptions = destination?.secure != true
             var around = landing.appOnly
             if useContext, let destination, !landing.cancelled {
                 around.context = await Task.detached(priority: .userInitiated) {
@@ -228,7 +233,7 @@ final class Dictation {
     private func preview(with engine: SpeechEngine, language: String?, releasing: Bool = false) {
         guard let recorder, let landing, previewing == nil else { return }
         // Wait for the password-field check before putting any words on screen.
-        let captions = !releasing && settings.showsLiveWords && landing.destination?.secure == false
+        let captions = !releasing && settings.showsLiveWords && landing.allowsCaptions
         let trail = recorder.heard.trail
         guard let kind = schedule.next(trail, rate: Recorder.sampleRate, captions: captions, releasing: releasing) else {
             return
@@ -388,7 +393,10 @@ final class Dictation {
             if pendingTranscriptions == 0 { delivery = nil }
             settle()
         }
-        guard landing.destination?.secure != true else {
+        // A short hold can finish before Accessibility has answered. Wait
+        // for that check only, never for the window text or OCR.
+        let destination = await landing.focus.value
+        guard destination?.secure != true else {
             fail("Dictation is disabled in password fields")
             return
         }
@@ -406,42 +414,85 @@ final class Dictation {
                 }
                 return
             }
-            remember(finished)
             defer {
                 Self.log.notice("""
                     \(finished.review, privacy: .public) in \(Int((ready - started) * 1000)) ms, \
                     paste attempt \(Int((Recorder.now - ready) * 1000)) ms
                     """)
             }
-            guard let destination = landing.destination,
-                  await corrections.paste(finished.text, into: destination)
-            else {
-                fail("Paste paused · Copy Last Dictation from sawt")
-                return
+            let pasted: Bool
+            if let destination {
+                pasted = await corrections.paste(finished.text, into: destination)
+            } else {
+                Self.log.notice("Paste paused: no destination at the start of the hold")
+                pasted = false
             }
+            let id = remember(finished, pasted: pasted)
+            if !pasted { pendingNotice = id }
             if recorder == nil && pendingTranscriptions == 1 {
                 hud.stopListening(transcribing: false)
-                cues.play(.success)
+                cues.play(pasted ? .success : .notice)
             }
         } catch {
             fail(error.localizedDescription)
         }
     }
 
-    private func remember(_ finished: FinishedDictation) {
-        expiry?.cancel()
-        lastDictation = finished
-        let expire = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.lastDictation = nil }
+    private func remember(_ finished: FinishedDictation, pasted: Bool) -> Int {
+        let id = history.remember(
+            text: finished.text, raw: finished.raw, review: finished.review, pasted: pasted, at: Date()
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in
+            self?.history.forget(id)
+            self?.onStatusChange?()
         }
-        expiry = expire
-        DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: expire)
+        return id
+    }
+
+    private func offerInsertion(_ id: Int, message: String = "Place your cursor, then click Insert") {
+        guard history[id] != nil else { return }
+        notice.show(message, insert: { [weak self] in self?.insert(id) }, copy: { [weak self] in self?.copy(id) })
+    }
+
+    /// Only an explicit click can choose a new destination. Recheck it
+    /// before sending the shortcut, just as for an automatic paste.
+    func insert(_ id: Int) {
+        guard !inserting, !isBusy, let entry = history[id] else { return }
+        inserting = true
+        notice.dismiss()
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        Task {
+            defer { inserting = false }
+            let destination = await Task.detached(priority: .userInitiated) {
+                pid.flatMap { ScreenReader.destination(pid: $0) }
+            }.value
+            guard !isBusy else { return }
+            if let destination, !destination.secure, await corrections.paste(entry.text, into: destination) {
+                history.pasted(id)
+                onStatusChange?()
+                if !isBusy { cues.play(.success) }
+            } else if !isBusy {
+                offerInsertion(id, message: "Choose another field or copy the text")
+            }
+        }
+    }
+
+    func copy(_ id: Int, original: Bool = false) {
+        guard let entry = history[id] else { return }
+        notice.dismiss()
+        let clipboard = NSPasteboard.general
+        clipboard.clearContents()
+        if clipboard.setString(original ? entry.raw : entry.text, forType: .string) {
+            if !isBusy { hud.show("Copied · Press ⌘V to paste", for: 2) }
+        } else if !isBusy {
+            offerInsertion(id, message: "Couldn’t copy · Try again")
+        }
     }
 
     /// Says what went wrong on the glass, under the finger, and out loud.
     private func fail(_ message: String, for duration: TimeInterval = 4) {
         example?.cancel()
-        hud.show(message, for: duration)
+        if recorder == nil { hud.show(message, for: duration) }
         // An earlier paste can fail while the next hold is already recording.
         // Its error sound would mute part of the new utterance.
         cues.play(.failure, sound: recorder == nil && tail == nil)
@@ -462,6 +513,17 @@ final class Dictation {
             status = currentStatus
         default:
             break
+        }
+        if !isBusy, let id = pendingNotice {
+            pendingNotice = nil
+            if let entry = history[id], entry.needsPaste {
+                if id == lastDictation?.id {
+                    offerInsertion(id)
+                } else {
+                    let time = entry.date.formatted(date: .omitted, time: .standard)
+                    offerInsertion(id, message: "Earlier dictation from \(time)")
+                }
+            }
         }
         parkWhenIdle()
     }
@@ -495,13 +557,18 @@ private final class Landing: @unchecked Sendable {
     private let lock = NSLock()
 
     let reviewer: LocalReview?
-    @MainActor var destination: PasteDestination?
+    let focus: Task<PasteDestination?, Never>
+    @MainActor var allowsCaptions = false
     @MainActor var cancelled = false
 
-    init(app: String?, review: Bool) {
+    @MainActor init(front: NSRunningApplication?, review: Bool) {
         reviewer = review ? LocalReview() : nil
-        appOnly = Surroundings(app: app)
+        appOnly = Surroundings(app: front?.bundleIdentifier)
         around = appOnly
+        let pid = front?.processIdentifier
+        focus = Task.detached(priority: .userInitiated) {
+            pid.flatMap { ScreenReader.destination(pid: $0) }
+        }
     }
 
     func update(_ around: Surroundings) {

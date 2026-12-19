@@ -132,11 +132,9 @@ final class Recorder: @unchecked Sendable {
         lock.lock()
         // Before the level, so the water doesn't move to sawt's own sounds either.
         quiet.silence(converted, heardAt: heardAt, rate: Self.sampleRate)
-        let loudness = VoiceLevel.normalized(converted)
         samples.append(contentsOf: converted)
-        voice.add(converted.count, level: loudness)
+        latestLevel = voice.add(converted)
         latestHeardUntil = heardAt + Double(buffer.frameLength) / buffer.format.sampleRate
-        latestLevel = loudness
         lock.unlock()
     }
 }

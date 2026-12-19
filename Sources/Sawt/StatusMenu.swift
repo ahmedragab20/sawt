@@ -59,6 +59,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         switch dictation.status {
         case .needsModel: ("No model yet", "Choose one in Manage Models…")
         case .loading: ("Loading model", "Dictation starts once it's ready")
+        case .ready where dictation.lastDictation?.needsPaste == true:
+            ("Dictation ready", "Place your cursor, then choose Insert")
         case .ready:
             ("Ready", settings.reviewsDictation ? dictation.lastDictation?.review ?? "Hold Option to speak"
                 : "Hold Option to speak")
@@ -72,9 +74,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         menu.addItem(header())
         if let last = dictation.lastDictation {
-            menu.addItem(action("Copy Last Dictation", #selector(copyLast), symbol: "doc.on.doc"))
-            if last.raw != last.text {
-                menu.addItem(action("Copy Original Transcript", #selector(copyOriginal), symbol: "waveform"))
+            addRecoveryActions(for: last, to: menu, latest: true)
+            let earlier = dictation.history.entries.dropFirst()
+            if !earlier.isEmpty {
+                let pending = group("Earlier Unpasted Dictations", symbol: "clock.arrow.circlepath", in: menu)
+                for entry in earlier {
+                    let time = entry.date.formatted(date: .omitted, time: .standard)
+                    let actions = group(time, symbol: "waveform", in: pending)
+                    addRecoveryActions(for: entry, to: actions, latest: false)
+                }
             }
         }
 
@@ -161,6 +169,20 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(action("Quit sawt", #selector(quit), symbol: "power", key: "q"))
     }
 
+    private func addRecoveryActions(for entry: DictationHistory.Entry, to menu: NSMenu, latest: Bool) {
+        // The menu can stay open while the next transcription finishes.
+        func add(_ title: String, _ selector: Selector, _ symbol: String) {
+            let item = action(title, selector, symbol: symbol)
+            item.tag = entry.id
+            menu.addItem(item)
+        }
+        add(latest ? "Insert Last Dictation" : "Insert", #selector(insert(_:)), "text.insert")
+        add(latest ? "Copy Last Dictation" : "Copy", #selector(copyDictation(_:)), "doc.on.doc")
+        if entry.raw != entry.text {
+            add("Copy Original Transcript", #selector(copyOriginal(_:)), "waveform")
+        }
+    }
+
     private func header() -> NSMenuItem {
         let (title, detail) = headline
         let header = MenuStatus(title: title, detail: detail, icon: stateImage,
@@ -239,17 +261,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         comparison.show()
     }
 
-    @objc private func copyLast() {
-        if let last = dictation.lastDictation { copy(last.text) }
+    @objc private func insert(_ sender: NSMenuItem) {
+        dictation.insert(sender.tag)
     }
 
-    @objc private func copyOriginal() {
-        if let last = dictation.lastDictation { copy(last.raw) }
+    @objc private func copyDictation(_ sender: NSMenuItem) {
+        dictation.copy(sender.tag)
     }
 
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    @objc private func copyOriginal(_ sender: NSMenuItem) {
+        dictation.copy(sender.tag, original: true)
     }
 
     @objc private func toggleLiveWords() {
@@ -349,6 +370,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 extension StatusMenu: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(insert(_:)):
+            !comparison.isRecording && !dictation.isBusy && dictation.history[item.tag] != nil
+        case #selector(copyDictation(_:)), #selector(copyOriginal(_:)):
+            dictation.history[item.tag] != nil
         case #selector(toggleScreenText): settings.usesScreenContext
         case #selector(previewLiveWords): !comparison.isRecording && !dictation.isBusy
         default: true

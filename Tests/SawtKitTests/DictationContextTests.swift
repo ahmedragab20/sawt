@@ -103,4 +103,24 @@ import Testing
         #expect(at(3).permits(at(8), previousInsertion: 5))
         #expect(!at(3).permits(at(9), previousInsertion: 5))
     }
+
+    @Test func terminalOutputCanAdvanceTheBufferOffsetOnlyInTheSameUnselectedPane() {
+        let pane = AXUIElementCreateApplication(getpid())
+        let window = AXUIElementCreateSystemWide()
+        func target(_ offset: Int, selection: Int = 0, terminal: Bool = true, secure: Bool = false) -> PasteDestination {
+            PasteDestination(pid: 2, window: window, element: pane, secure: secure,
+                             selection: NSRange(location: offset, length: selection), terminalBuffer: terminal)
+        }
+        let start = target(10)
+        #expect(start.permits(target(250)))
+        #expect(!start.permits(target(250, selection: 5)))
+        #expect(!target(10, selection: 1).permits(target(250)))
+        #expect(!start.permits(target(250, terminal: false)))
+        #expect(!start.permits(target(250, secure: true)))
+        for (win, field) in [(window, window), (pane, pane), (nil, pane), (window, nil)] {
+            let changed = PasteDestination(pid: 2, window: win, element: field, secure: false,
+                                           selection: NSRange(location: 250, length: 0), terminalBuffer: true)
+            #expect(!start.permits(changed))
+        }
+    }
 }

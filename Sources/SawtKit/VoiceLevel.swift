@@ -10,10 +10,14 @@ public enum VoiceLevel {
     /// From 0 for silence to 1 for full speech. It's measured in decibels
     /// because that is how loudness is heard.
     public static func normalized(_ samples: some Collection<Float>) -> Float {
-        guard !samples.isEmpty else { return 0 }
+        measure(samples).level
+    }
+
+    fileprivate static func measure(_ samples: some Collection<Float>) -> (level: Float, signal: Bool) {
+        guard !samples.isEmpty else { return (0, false) }
         let energy = samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
-        guard energy > 0 else { return 0 }
-        return min(max((10 * log10(energy) - quiet) / (loud - quiet), 0), 1)
+        guard energy > 0 else { return (0, false) }
+        return (min(max((10 * log10(energy) - quiet) / (loud - quiet), 0), 1), true)
     }
 }
 
@@ -28,12 +32,25 @@ public struct VoiceTrail: Equatable, Sendable {
     public private(set) var samples = 0
     /// Samples up to the end of the last buffer with a voice in it.
     public private(set) var voiced = 0
+    /// The speech detector can hear words below the meter's noise floor.
+    private(set) var signal = 0
 
     public init() {}
+
+    /// Give live recognition the unthresholded signal without changing what
+    /// counts as a pause for the release tail or a full preview.
+    @discardableResult
+    public mutating func add(_ buffer: some Collection<Float>) -> Float {
+        let reading = VoiceLevel.measure(buffer)
+        add(buffer.count, level: reading.level)
+        if reading.signal { signal = samples }
+        return reading.level
+    }
 
     /// Adds a buffer of `count` samples whose `VoiceLevel` is `level`.
     public mutating func add(_ count: Int, level: Float) {
         samples += count
+        if level > 0 { signal = samples }
         if level > Self.floor {
             voiced = samples
         }
