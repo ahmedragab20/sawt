@@ -6,6 +6,31 @@ use crate::{Error, Result};
 
 pub const SAMPLE_RATE: usize = 16_000;
 
+/// Long enough to span a few pitch periods of a voice, short enough to miss none.
+const FRAME: usize = SAMPLE_RATE * 30 / 1000;
+
+/// How loud the voice in `pcm` is, in dBFS: the 95th percentile of its short
+/// frames, so pauses don't lower it and one click doesn't raise it.
+pub fn loudness(pcm: &[f32]) -> f32 {
+    let mut frames: Vec<f32> = pcm
+        .chunks(FRAME)
+        .map(|frame| frame.iter().map(|sample| sample * sample).sum::<f32>() / frame.len() as f32)
+        .collect();
+    frames.sort_by(f32::total_cmp);
+    let power = frames
+        .get(frames.len().saturating_sub(1) * 95 / 100)
+        .copied()
+        .unwrap_or(0.0);
+    10.0 * power.max(1e-10).log10()
+}
+
+/// Tells one stretch of audio from another (FNV-1a).
+pub fn fingerprint(audio: &[f32]) -> u64 {
+    audio.iter().fold(0xcbf2_9ce4_8422_2325, |hash, sample| {
+        (hash ^ u64::from(sample.to_bits())).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 /// Reads a 16 kHz mono WAV as floats in `[-1, 1]`, the only format models take.
 pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
     let failed = |reason: String| Error::Audio(format!("{}: {reason}", path.display()));
@@ -59,6 +84,17 @@ mod tests {
         let samples = read_wav(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(samples, vec![0.0, 0.5, -1.0]);
+    }
+
+    #[test]
+    fn loudness_is_that_of_the_voice_not_of_the_pauses_or_a_click() {
+        let mut pcm = vec![0.0; 9 * SAMPLE_RATE];
+        pcm.extend((0..SAMPLE_RATE).map(|at| 0.1 * (at as f32 * 0.1).sin()));
+        assert!((loudness(&pcm) - -23.0).abs() < 0.5, "{}", loudness(&pcm));
+        pcm[100] = 1.0;
+        assert!((loudness(&pcm) - -23.0).abs() < 0.5, "{}", loudness(&pcm));
+        assert_eq!(loudness(&[0.0; 1000]), -100.0);
+        assert_eq!(loudness(&[]), -100.0);
     }
 
     #[test]

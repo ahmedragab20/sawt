@@ -5,7 +5,7 @@
 //! and [`fit`] puts them back in place of words that sound like them.
 //!
 //! Both work for every model, after it has run. Models that take a vocabulary
-//! (Whisper, Qwen3-ASR) also get the terms before they run.
+//! (Whisper, Qwen3-ASR, Parakeet) also get the terms before they run.
 //!
 //! Generic matches require a term on screen. A few ambiguous spellings
 //! also have their own checks for how the name is used in the sentence.

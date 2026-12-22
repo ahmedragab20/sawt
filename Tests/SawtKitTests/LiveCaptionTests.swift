@@ -14,10 +14,48 @@ import Testing
         #expect(update(300, speaking: true) == .live)
         #expect(update(400, speaking: true) == nil)
         #expect(update(200, speaking: true) == .live)
-        #expect(update(299, speaking: false) == nil)
+        #expect(update(199, speaking: false) == nil)
         #expect(update(1, speaking: false) == .pause)
         #expect(update(1000, speaking: false) == nil)
         #expect(update(500, speaking: true) == .live)
+    }
+
+    @Test func aPauseThatIsNotSettledYetIsLookedAtAgainButNotForever() {
+        var schedule = PreviewSchedule()
+        var voice = VoiceTrail()
+        func quiet(_ samples: Int) -> PreviewSchedule.Kind? {
+            voice.add(samples, level: 0.04)
+            return schedule.next(voice, rate: 1000, captions: true)
+        }
+        voice.add(2000, level: 1)
+        #expect(schedule.next(voice, rate: 1000, captions: true) == .live)
+        #expect(quiet(200) == .pause)
+        schedule.unsettled()
+        #expect(quiet(100) == .pause)
+        // This one settled, and the pause is done with.
+        #expect(quiet(100) == nil)
+
+        voice.add(1000, level: 1)
+        #expect(schedule.next(voice, rate: 1000, captions: true) == .live)
+        #expect(quiet(200) == .pause)
+        for _ in 0..<5 {
+            schedule.unsettled()
+            #expect(quiet(100) == .pause)
+        }
+        schedule.unsettled()
+        #expect(quiet(100) == .live)
+        #expect(quiet(100) == nil)
+    }
+
+    @Test func lettingGoLooksAgainAtAPauseThatWasNotSettled() {
+        var schedule = PreviewSchedule()
+        var voice = VoiceTrail()
+        voice.add(2000, level: 1)
+        voice.add(200, level: 0)
+        #expect(schedule.next(voice, rate: 1000, captions: false) == .pause)
+        #expect(schedule.next(voice, rate: 1000, captions: false, releasing: true) == nil)
+        schedule.unsettled()
+        #expect(schedule.next(voice, rate: 1000, captions: false, releasing: true) == .pause)
     }
 
     @Test func captionsOffStillPreparesTheFinalResultOnPauses() {
@@ -126,7 +164,7 @@ import Testing
         #expect(release() == nil)
         trail.add(30_000, level: 1)
         #expect(release() == nil)
-        trail.add(249, level: 0)
+        trail.add(199, level: 0)
         #expect(release() == nil)
         trail.add(1, level: 0)
         #expect(release() == .pause)

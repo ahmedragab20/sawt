@@ -12,7 +12,7 @@
       "languages": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"],
       "language_mode": "none",
       "streams": false,
-      "vocabulary": "fork-only",
+      "vocabulary": "boost",
       "accuracy": [
         { "metric": "WER", "percent": 1.80, "language": "en", "dataset": "LibriSpeech test-clean", "source": "transcribe.cpp conversion benchmark" }
       ],
@@ -163,7 +163,7 @@
       "languages": ["en"],
       "language_mode": "none",
       "streams": true,
-      "vocabulary": "fork-only",
+      "vocabulary": "boost",
       "accuracy": [
         { "metric": "WER", "percent": 1.60, "language": "en", "dataset": null, "source": "Hex catalog, dataset not recorded" }
       ],
@@ -184,7 +184,7 @@
       "languages": ["en"],
       "language_mode": "none",
       "streams": false,
-      "vocabulary": "fork-only",
+      "vocabulary": "boost",
       "accuracy": [
         { "metric": "WER", "percent": 2.43, "language": "en", "dataset": "LibriSpeech test-clean", "source": "Hex model watch, citing the transcribe.cpp card" }
       ],

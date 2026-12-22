@@ -3,22 +3,26 @@ use std::time::Instant;
 
 use transcribe_cpp::{
     CancelToken, Error as RunError, Feature, Model, RunOptions, Session, TimestampKind, Transcript, TranscriptStyle,
-    VadOptions, VadSession,
 };
 
-use crate::audio::SAMPLE_RATE;
+use crate::audio::{SAMPLE_RATE, fingerprint};
 use crate::catalog::{Catalog, ModelEntry};
 use crate::chunks::{self, MAX_CHUNK_SECONDS};
+use crate::speech::Detector;
 use crate::store::Store;
 use crate::{Error, Result};
 
-/// Context kept around speech, so soft word edges are not clipped.
-const PAD_SAMPLES: usize = SAMPLE_RATE * 150 / 1000;
+/// Context kept after speech, so soft word endings are not clipped. It is
+/// shorter than the pause that ends speech, so by then the last chunk is
+/// complete and a preview can transcribe it.
+const PAD_SAMPLES: usize = SAMPLE_RATE * 80 / 1000;
 
-/// Silence this long after speech means the speaker may be done, so a preview
-/// transcribes up to it. It is longer than the padding, so the last chunk is
-/// the same one `transcribe` cuts when only more silence follows.
-const SETTLED_SAMPLES: usize = SAMPLE_RATE * 200 / 1000;
+/// Context kept before speech. The silence model is often late to a soft first
+/// word, and the speech model then hears "In some cases" as "Is it".
+const LEAD_SAMPLES: usize = SAMPLE_RATE;
+
+/// Live words come from this much of the end of the recording.
+const RECENT_SAMPLES: usize = SAMPLE_RATE * 6;
 
 /// The most vocabulary terms passed to a model. More only dilutes the hint.
 pub const MAX_VOCABULARY: usize = 50;
@@ -37,11 +41,11 @@ pub struct Outcome {
 pub struct Engine {
     entry: ModelEntry,
     session: Session,
-    vad: Option<VadSession>,
+    detector: Option<Detector>,
     /// What previews heard in the recording still being made.
     previews: Vec<Heard>,
     stop_previews: CancelToken,
-    /// True if the model takes vocabulary terms (Whisper, Qwen3-ASR).
+    /// True if the model takes vocabulary terms (Whisper, Qwen3-ASR, Parakeet).
     takes_vocabulary: bool,
     /// Terms the model is told to expect; empty for models that take none.
     vocabulary: Vec<String>,
@@ -64,13 +68,6 @@ impl Heard {
     }
 }
 
-/// Tells one stretch of audio from another (FNV-1a).
-fn fingerprint(audio: &[f32]) -> u64 {
-    audio.iter().fold(0xcbf2_9ce4_8422_2325, |hash, sample| {
-        (hash ^ u64::from(sample.to_bits())).wrapping_mul(0x0100_0000_01b3)
-    })
-}
-
 impl Engine {
     /// Loads `id`. Without the silence model it still works, on the whole clip.
     pub fn load(catalog: &Catalog, store: &Store, id: &str) -> Result<Self> {
@@ -88,15 +85,15 @@ impl Engine {
         let session = model.session()?;
 
         let vad_artifact = &catalog.vad().artifact;
-        let vad = if store.is_installed(vad_artifact) {
-            Some(Model::load(store.path(vad_artifact))?.vad_session()?)
+        let detector = if store.is_installed(vad_artifact) {
+            Some(Detector::new(&Model::load(store.path(vad_artifact))?)?)
         } else {
             None
         };
         Ok(Self {
             entry,
             session,
-            vad,
+            detector,
             previews: Vec::new(),
             stop_previews: CancelToken::new(),
             takes_vocabulary,
@@ -208,33 +205,32 @@ impl Engine {
         })
     }
 
-    /// During speech the caller supplies only the most recent few seconds. This
-    /// changing window is for display only. At a pause we get the entire take
-    /// and can show the result of the usual, reusable preview instead.
-    pub fn caption(&mut self, pcm: &[f32], language: Option<&str>, paused: bool) -> Result<String> {
+    /// The words to show while `pcm`, the recording so far, goes on. During
+    /// speech they are a guess at the last few seconds. At a pause they are the
+    /// result of the usual, reusable preview, or `None` if the last word may not
+    /// be over yet.
+    pub fn caption(&mut self, pcm: &[f32], language: Option<&str>, paused: bool) -> Result<Option<String>> {
         if pcm.is_empty() || self.stop_previews.is_cancelled() {
-            return Ok(String::new());
+            return Ok(Some(String::new()));
         }
-        if paused && self.vad.is_some() && self.prepare_preview(pcm, language, true)? {
-            return Ok(self
-                .previews
-                .iter()
-                .map(|part| part.text.trim())
-                .collect::<Vec<_>>()
-                .join(" "));
+        if paused && self.detector.is_some() {
+            let ready = self.prepare_preview(pcm, language, true)?;
+            let parts: Vec<&str> = self.previews.iter().map(|part| part.text.trim()).collect();
+            return Ok(ready.then(|| parts.join(" ")));
         }
-        // A quiet buffer isn't necessarily the end of speech. Show a
-        // provisional ending even when the last chunk isn't reusable yet.
-        let pcm = &pcm[pcm.len().saturating_sub(6 * SAMPLE_RATE)..];
         let language = self.entry.language_hint(language)?;
-        let recent = match self.preview_speech(pcm)? {
-            Some(speech) => match planned(&speech, pcm.len()).last() {
-                Some(span) => &pcm[span.clone()],
-                None => return Ok(String::new()),
-            },
-            None => pcm,
+        let from = pcm.len().saturating_sub(RECENT_SAMPLES);
+        let recent = match self.speech(pcm)? {
+            Some(mut speech) => {
+                speech.retain(|span| span.end > from);
+                match planned(&speech, pcm.len()).last() {
+                    Some(span) => &pcm[span.start.max(from)..span.end],
+                    None => return Ok(Some(String::new())),
+                }
+            }
+            None => &pcm[from..],
         };
-        Ok(self.try_preview(recent, language)?.unwrap_or_default())
+        Ok(Some(self.try_preview(recent, language)?.unwrap_or_default()))
     }
 
     fn try_preview(&mut self, audio: &[f32], language: Option<String>) -> Result<Option<String>> {
@@ -258,8 +254,11 @@ impl Engine {
     /// pausing. `pcm` is the recording so far, from its start. What it hears is
     /// used only if `transcribe` cuts the very same chunk from the same audio,
     /// so the text is the same with or without previews.
-    pub fn preview(&mut self, pcm: &[f32], language: Option<&str>) -> Result<()> {
-        self.prepare_preview(pcm, language, true).map(|_| ())
+    ///
+    /// True if that leaves nothing to do unless more is said. During a pause a
+    /// false means that the last word may not be over: try again a little later.
+    pub fn preview(&mut self, pcm: &[f32], language: Option<&str>) -> Result<bool> {
+        self.prepare_preview(pcm, language, true)
     }
 
     /// During continuous dictation only prepare closed chunks. The end of
@@ -274,11 +273,13 @@ impl Engine {
             return Ok(false);
         }
         let language = self.entry.language_hint(language)?;
-        let Some(speech) = self.preview_speech(pcm)? else {
+        let Some(speech) = self.speech(pcm)? else {
             return Ok(false);
         };
+        // With all its padding there, the last chunk is the same one that
+        // `transcribe` cuts if only more silence follows.
         let spoken_until = speech.last().map_or(0, |span| span.end);
-        let pausing = include_pause && pcm.len() - spoken_until >= SETTLED_SAMPLES;
+        let pausing = include_pause && pcm.len() - spoken_until >= PAD_SAMPLES;
         let spans = planned(&speech, pcm.len());
         let settled = spans.len() - usize::from(!pausing && !spans.is_empty());
 
@@ -310,45 +311,20 @@ impl Engine {
         outcome.map(|()| pausing && self.previews.len() == spans.len() && !self.stop_previews.is_cancelled())
     }
 
-    /// Releasing the key can also interrupt the scan for speech, before
-    /// recognition starts. Never leave the stop token on the final pass.
-    fn preview_speech(&mut self, pcm: &[f32]) -> Result<Option<Vec<Range<usize>>>> {
-        let Some(vad) = &mut self.vad else { return Ok(None) };
-        vad.set_cancel_token(&self.stop_previews);
-        let speech = self.speech(pcm);
-        if let Some(vad) = &mut self.vad {
-            vad.clear_cancel_token();
-        }
-        match speech {
-            Err(Error::Engine(RunError::Aborted { .. })) => Ok(None),
-            other => other,
-        }
-    }
-
     /// Where the speech is, or `None` without the silence model.
     fn speech(&mut self, pcm: &[f32]) -> Result<Option<Vec<Range<usize>>>> {
-        let Some(vad) = &mut self.vad else {
-            return Ok(None);
-        };
-        if pcm.is_empty() {
-            return Ok(Some(Vec::new()));
-        }
-        let options = VadOptions {
-            max_speech_ms: (MAX_CHUNK_SECONDS * 1000) as i32,
-            ..VadOptions::default()
-        };
-        let segments = vad.run(pcm, &options)?.segments;
-        Ok(Some(
-            segments
-                .iter()
-                .map(|segment| segment.start_sample as usize..(segment.end_sample as usize).min(pcm.len()))
-                .collect(),
-        ))
+        self.detector.as_mut().map(|detector| detector.speech(pcm)).transpose()
     }
 }
 
 fn planned(speech: &[Range<usize>], total: usize) -> Vec<Range<usize>> {
-    chunks::plan(speech, total, MAX_CHUNK_SECONDS * SAMPLE_RATE, PAD_SAMPLES)
+    chunks::plan(
+        speech,
+        total,
+        MAX_CHUNK_SECONDS * SAMPLE_RATE,
+        LEAD_SAMPLES,
+        PAD_SAMPLES,
+    )
 }
 
 /// The text of a run. A model stopped by its repetition or length guard still
@@ -381,6 +357,13 @@ fn run_options(language: Option<String>, vocabulary: &[String], style: Transcrip
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_start_of_a_recording_reaches_the_model_when_speech_comes_early() {
+        let second = SAMPLE_RATE;
+        assert_eq!(planned(&[second / 2..2 * second], 3 * second)[0].start, 0);
+        assert_eq!(planned(&[4 * second..6 * second], 7 * second)[0].start, 3 * second);
+    }
 
     fn partial(text: &str) -> Option<Box<Transcript>> {
         Some(Box::new(Transcript {

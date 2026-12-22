@@ -18,13 +18,17 @@ public struct HoldGesture: Sendable {
     }
 
     public enum Action: Equatable, Sendable {
+        /// The key went down alone, and may yet become a hold. The microphone
+        /// stays off, but this is the time to get it ready.
+        case prepare
         case begin
         case finish
         case cancel
     }
 
-    /// Leave room for an Option shortcut. Opening the audio device itself
-    /// takes another 120–220 ms before the first word can be recorded.
+    /// Leave room for an Option shortcut. After it, the microphone takes about
+    /// 40 ms to open. Setting it up takes another 70, which is what `prepare`
+    /// is for.
     public static let minimumHold: TimeInterval = 0.16
 
     private enum State: Equatable, Sendable {
@@ -44,7 +48,7 @@ public struct HoldGesture: Sendable {
         switch (state, input) {
         case let (.idle, .keyDown(time, alone)):
             state = alone ? .pressed(at: time) : .ignoring
-            return nil
+            return alone ? .prepare : nil
         // An earlier press's turn can come after a later press; it must not count.
         case let (.pressed(time), .held(pressedAt)) where time == pressedAt:
             state = .holding

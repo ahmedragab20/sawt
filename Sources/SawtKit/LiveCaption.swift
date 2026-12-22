@@ -5,9 +5,19 @@ import Foundation
 public struct PreviewSchedule: Sendable {
     public enum Kind: Sendable { case live, pause, checkpoint }
 
+    /// This much quiet may be the end of the dictation. Most gaps between words
+    /// are shorter.
+    static let pause: TimeInterval = 0.2
+    /// The silence model often hears the last word a little longer than the
+    /// meter. After this long it's probably a voice too soft for the meter.
+    private static let patience: TimeInterval = 0.7
+
     private var lastLive = 0
     private var lastPause = 0
     private var lastFull = 0
+    /// What to go back to if the last pause turns out not to be settled.
+    private var before = (pause: 0, live: 0)
+    private var looksAgain = false
 
     public init() {}
 
@@ -16,7 +26,9 @@ public struct PreviewSchedule: Sendable {
         let quiet = trail.quiet(at: rate)
         // At key-up the microphone can still be delivering its last buffer.
         // Start a missed pause preview while that buffer is on its way.
-        if newSpeech, quiet >= (releasing ? ReleaseTail.quietBefore : 0.3) {
+        if newSpeech, quiet >= Self.pause {
+            before = (lastPause, lastLive)
+            looksAgain = quiet < Self.patience
             lastPause = trail.voiced
             lastFull = trail.samples
             if captions && !releasing { lastLive = trail.signal }
@@ -35,6 +47,13 @@ public struct PreviewSchedule: Sendable {
         guard captions, trail.signal > lastLive, Double(trail.samples - lastLive) >= 0.55 * rate else { return nil }
         lastLive = trail.samples
         return .live
+    }
+
+    /// The silence model still heard the last word at the pause, so nothing was
+    /// prepared. Look again at the next check, or else let live words carry on.
+    public mutating func unsettled() {
+        lastLive = before.live
+        if looksAgain { lastPause = before.pause }
     }
 }
 

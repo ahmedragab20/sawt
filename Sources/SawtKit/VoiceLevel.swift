@@ -13,11 +13,17 @@ public enum VoiceLevel {
         measure(samples).level
     }
 
-    fileprivate static func measure(_ samples: some Collection<Float>) -> (level: Float, signal: Bool) {
-        guard !samples.isEmpty else { return (0, false) }
+    /// `decibels` is nil for digital silence.
+    fileprivate static func measure(_ samples: some Collection<Float>) -> (level: Float, decibels: Float?) {
+        guard !samples.isEmpty else { return (0, nil) }
         let energy = samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
-        guard energy > 0 else { return (0, false) }
-        return (min(max((10 * log10(energy) - quiet) / (loud - quiet), 0), 1), true)
+        guard energy > 0 else { return (0, nil) }
+        let decibels = 10 * log10(energy)
+        return (min(max((decibels - quiet) / (loud - quiet), 0), 1), decibels)
+    }
+
+    fileprivate static func decibels(at level: Float) -> Float? {
+        level > 0 ? quiet + level * (loud - quiet) : nil
     }
 }
 
@@ -27,11 +33,18 @@ public struct VoiceTrail: Equatable, Sendable {
     /// A buffer no louder than this holds no voice. It sits just above the
     /// level room noise gets, so in a loud room nothing counts as a pause.
     public static let floor: Float = 0.1
+    /// Nor does one this far below the loudest, in dB. A soft voice, and the end
+    /// of many words, stays under `floor`.
+    private static let fade: Float = 20
 
     /// All samples so far.
     public private(set) var samples = 0
     /// Samples up to the end of the last buffer with a voice in it.
     public private(set) var voiced = 0
+    /// The same, counting soft speech under `floor` as a voice too. In a noisy
+    /// room it can miss a pause, so it only decides when it's safe to stop.
+    public private(set) var spoken = 0
+    private var loudest = -Float.infinity
     /// The speech detector can hear words below the meter's noise floor.
     private(set) var signal = 0
 
@@ -42,23 +55,35 @@ public struct VoiceTrail: Equatable, Sendable {
     @discardableResult
     public mutating func add(_ buffer: some Collection<Float>) -> Float {
         let reading = VoiceLevel.measure(buffer)
-        add(buffer.count, level: reading.level)
-        if reading.signal { signal = samples }
+        add(buffer.count, level: reading.level, decibels: reading.decibels)
         return reading.level
     }
 
     /// Adds a buffer of `count` samples whose `VoiceLevel` is `level`.
     public mutating func add(_ count: Int, level: Float) {
+        add(count, level: level, decibels: VoiceLevel.decibels(at: level))
+    }
+
+    private mutating func add(_ count: Int, level: Float, decibels: Float?) {
         samples += count
-        if level > 0 { signal = samples }
         if level > Self.floor {
             voiced = samples
+            spoken = samples
         }
+        guard let decibels else { return }
+        signal = samples
+        loudest = max(loudest, decibels)
+        if decibels > loudest - Self.fade { spoken = samples }
     }
 
     /// Seconds of quiet at the end, at `rate` samples a second.
     public func quiet(at rate: Double) -> TimeInterval {
         Double(samples - voiced) / rate
+    }
+
+    /// Seconds at the end without even a soft voice.
+    func hushed(at rate: Double) -> TimeInterval {
+        Double(samples - spoken) / rate
     }
 }
 

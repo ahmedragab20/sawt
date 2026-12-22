@@ -15,6 +15,7 @@ pub mod eval;
 pub mod ffi;
 pub mod learn;
 pub mod lists;
+pub mod speech;
 pub mod store;
 pub mod wer;
 

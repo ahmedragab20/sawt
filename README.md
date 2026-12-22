@@ -54,8 +54,8 @@ off and on doesn't update it. Run `tccutil reset Accessibility dev.sawt.app`, op
 3. Pick a model in **Manage Models…** if you don't have one yet. The first download also fetches the silence model.
 4. Click into any text field, hold Option, speak, and release.
 
-A quick tap of Option does nothing. After a 160 ms hold, sawt starts opening the microphone. Start speaking when
-the water appears. Pressing another key cancels a hold, so shortcuts such as ⌥← still work.
+A quick tap of Option does nothing. Pressing it gets the microphone ready, and only a 160 ms hold turns it on. Start
+speaking when the water appears. Pressing another key cancels a hold, so shortcuts such as ⌥← still work.
 
 **Live Words** is on by default. The water near the bottom of the screen moves with your voice.
 Up to five words appear in the centre, with the newest in focus. Your local speech model updates the
@@ -181,7 +181,7 @@ a reply box. With `useState`, `getUserById` or `PLAN.md` in view, "use state", "
 can take those spellings. This works with every speech model. A visible name can also resolve a split spelling
 when all the letters match and the separate words aren't also on screen.
 
-Whisper and Qwen3-ASR also receive vocabulary hints while listening. In a Rex terminal pane, Sawt reads
+Whisper, Qwen3-ASR and Parakeet also receive vocabulary hints while listening. In a Rex terminal pane, Sawt reads
 Homebrew command links in `/opt/homebrew/bin` and `/usr/local/bin` once per launch. If the window title
 names a command, its package name can help recognition. In a pane with little context, Sawt can suggest
 up to twelve package names whose commands abbreviate them. These hints stay in memory and never trigger

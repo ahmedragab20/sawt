@@ -1,5 +1,6 @@
 import CSawt
 import Foundation
+import os
 import SawtKit
 
 struct CoreError: LocalizedError {
@@ -194,7 +195,10 @@ final class SpeechEngine: @unchecked Sendable {
     /// `lock`, which lets `stopPreviews` read it from any thread.
     private var handle: OpaquePointer?
     private let lock = NSLock()
+    /// The terms last set, for a model that has to load again.
+    private var vocabulary: String?
     let modelID: String
+    private static let log = Logger(subsystem: "dev.sawt.app", category: "engine")
 
     /// Loads and prewarms; this blocks, so stay off the main thread.
     init(modelID: String) throws {
@@ -232,11 +236,24 @@ final class SpeechEngine: @unchecked Sendable {
     private func loaded() throws -> OpaquePointer {
         if let handle { return handle }
         let fresh = try Self.load(modelID)
+        if let vocabulary { sawt_engine_set_vocabulary(fresh, vocabulary) }
         lock.withLock { handle = fresh }
         return fresh
     }
 
+    /// Tries again with a fresh model if this one fails: after one failed GPU
+    /// command it refuses everything that follows, and the words are already said.
     func transcribe(_ samples: [Float], language: String?, clean: Bool) throws -> String {
+        do {
+            return try run(samples, language: language, clean: clean)
+        } catch {
+            Self.log.error("loading the model again after: \(error.localizedDescription, privacy: .public)")
+            park()
+            return try run(samples, language: language, clean: clean)
+        }
+    }
+
+    private func run(_ samples: [Float], language: String?, clean: Bool) throws -> String {
         let handle = try loaded()
         sawt_engine_set_clean(handle, clean)
         var error: UnsafeMutablePointer<CChar>?
@@ -247,29 +264,33 @@ final class SpeechEngine: @unchecked Sendable {
         return takeString(text)
     }
 
-    /// Terms for a model that takes a vocabulary (Whisper, Qwen3-ASR); others
-    /// ignore them. Same queue as `transcribe`.
+    /// Terms for a model that takes a vocabulary (Whisper, Qwen3-ASR,
+    /// Parakeet); others ignore them. Same queue as `transcribe`.
     func setVocabulary(_ terms: @autoclosure () -> [String]) {
         guard let handle = try? loaded(), sawt_engine_takes_vocabulary(handle) else { return }
         let json = String(decoding: (try? JSONEncoder().encode(terms())) ?? Data("[]".utf8), as: UTF8.self)
+        vocabulary = json
         sawt_engine_set_vocabulary(handle, json)
     }
 
     /// Transcribes ahead of time what is settled in a recording still being
     /// made, so `transcribe` has less left to do. `samples` is all of it so far.
-    /// The text comes out the same with or without this.
-    func preview(_ samples: [Float], language: String?, clean: Bool, checkpoint: Bool = false) {
-        guard let handle = try? loaded() else { return }
+    /// The text comes out the same with or without this. True if nothing is left
+    /// to do unless more is said.
+    @discardableResult
+    func preview(_ samples: [Float], language: String?, clean: Bool, checkpoint: Bool = false) -> Bool {
+        guard let handle = try? loaded() else { return false }
         sawt_engine_set_clean(handle, clean)
-        samples.withUnsafeBufferPointer { buffer in
-            if checkpoint {
-                sawt_engine_checkpoint(handle, buffer.baseAddress, buffer.count, language)
-            } else {
-                sawt_engine_preview(handle, buffer.baseAddress, buffer.count, language)
+        return samples.withUnsafeBufferPointer { buffer in
+            guard checkpoint else {
+                return sawt_engine_preview(handle, buffer.baseAddress, buffer.count, language)
             }
+            sawt_engine_checkpoint(handle, buffer.baseAddress, buffer.count, language)
+            return false
         }
     }
 
+    /// Words to show. During a pause, nil means that the last one may not be over yet.
     func caption(_ samples: [Float], language: String?, clean: Bool, paused: Bool) -> String? {
         guard let handle = try? loaded() else { return nil }
         sawt_engine_set_clean(handle, clean)

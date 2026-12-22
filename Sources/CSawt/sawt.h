@@ -35,14 +35,16 @@ char *sawt_engine_transcribe(SawtEngine *engine, const float *samples, size_t co
 
 // Transcribes ahead of time what is settled in a recording still being made, so
 // sawt_engine_transcribe has less left to do when it ends. `samples` is the whole
-// recording so far. The text comes out the same with or without this call. Same
-// thread as sawt_engine_transcribe.
-void sawt_engine_preview(SawtEngine *engine, const float *samples, size_t count, const char *language);
+// recording so far. The text comes out the same with or without this call. True if
+// nothing is left to do unless more is said. During a pause, false means that the
+// last word may not be over yet. Same thread as sawt_engine_transcribe.
+bool sawt_engine_preview(SawtEngine *engine, const float *samples, size_t count, const char *language);
 // Same inputs as a preview, but leave the growing last chunk alone.
 void sawt_engine_checkpoint(SawtEngine *engine, const float *samples, size_t count, const char *language);
 
-// Provisional words for display. Pass recent audio while speaking and the
-// entire recording on a pause. Free the result with sawt_string_free.
+// Provisional words for display. `samples` is the whole recording so far. During
+// a pause, NULL means that the last word may not be over yet. Free the result
+// with sawt_string_free.
 char *sawt_engine_caption(SawtEngine *engine, const float *samples, size_t count, const char *language, bool paused);
 // After cancelling a hold, clear its cache on the transcription thread.
 void sawt_engine_discard_previews(SawtEngine *engine);

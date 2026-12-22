@@ -222,6 +222,7 @@ pub unsafe extern "C" fn sawt_engine_transcribe(
 /// so [`sawt_engine_transcribe`] has less left to do when it ends. `samples` is
 /// the whole recording so far. The text comes out the same with or without
 /// this call, and a failure here only means the work is done at the end.
+/// Returns true if nothing is left to do unless more is said.
 ///
 /// # Safety
 /// As for [`sawt_engine_transcribe`], from the same thread.
@@ -231,8 +232,8 @@ pub unsafe extern "C" fn sawt_engine_preview(
     samples: *const f32,
     count: usize,
     language: *const c_char,
-) {
-    let _ = guarded(ptr::null_mut(), || {
+) -> bool {
+    guarded(ptr::null_mut(), || {
         // SAFETY: guaranteed by this function's contract. Only the `engine`
         // field is borrowed, which leaves `stop_previews` to another thread.
         let engine = unsafe { &mut (*engine).engine };
@@ -241,7 +242,8 @@ pub unsafe extern "C" fn sawt_engine_preview(
         // SAFETY: guaranteed by this function's contract.
         let language = unsafe { from_c(language) }?;
         engine.preview(pcm, language)
-    });
+    })
+    .unwrap_or(false)
 }
 
 /// Prepare only closed chunks of the recording during continuous speech.
@@ -261,8 +263,9 @@ pub unsafe extern "C" fn sawt_engine_checkpoint(
     });
 }
 
-/// Returns provisional words, or null if the preview failed. During a pause
-/// the caller supplies the whole take, otherwise just the latest audio.
+/// Returns provisional words for the whole recording so far, or null if the
+/// preview failed. During a pause, null also means that the last word may not be
+/// over yet.
 ///
 /// # Safety
 /// As for [`sawt_engine_transcribe`], from the same thread.
@@ -278,6 +281,7 @@ pub unsafe extern "C" fn sawt_engine_caption(
         // SAFETY: only the engine field is borrowed. Pointers obey the caller contract.
         unsafe { (*engine).engine.caption(pcm(samples, count), from_c(language)?, paused) }
     })
+    .flatten()
     .map_or(ptr::null_mut(), |text| to_c(&text))
 }
 

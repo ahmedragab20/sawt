@@ -108,6 +108,46 @@ fn silence_produces_no_text() {
     assert_eq!(outcome.chunks, 0);
 }
 
+/// A soft voice, or a microphone across the desk. The silence model alone takes
+/// most of these for silence, and nothing is pasted.
+#[test]
+#[ignore = "needs a downloaded model"]
+fn a_quiet_voice_is_heard_like_a_normal_one() {
+    let mut engine = engine(DEFAULT_MODEL);
+    for text in ["There we go.", "Let's meet at the office on Friday."] {
+        for voice in VOICES {
+            let normal = spoken_by(Some(voice), text);
+            let quiet: Vec<f32> = normal.iter().map(|sample| sample * 0.02).collect();
+            let normal = engine.transcribe(&normal, None).expect("transcription should work");
+            let quiet = engine.transcribe(&quiet, None).expect("transcription should work");
+            assert_eq!(
+                score(&normal.text, &quiet.text).errors(),
+                0,
+                "{voice}: {:?}",
+                quiet.text
+            );
+            assert!(!quiet.text.is_empty(), "{voice}: {text}");
+        }
+    }
+}
+
+/// Raising a quiet recording must not turn its hiss into speech.
+#[test]
+#[ignore = "needs a downloaded model"]
+fn a_quiet_room_produces_no_text() {
+    let mut seed = 1u32;
+    let hiss: Vec<f32> = (0..SAMPLE_RATE * 3)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed as f32 / u32::MAX as f32 - 0.5) * 0.004
+        })
+        .collect();
+    let outcome = engine(DEFAULT_MODEL)
+        .transcribe(&hiss, None)
+        .expect("transcription should work");
+    assert_eq!((outcome.text.as_str(), outcome.chunks), ("", 0));
+}
+
 fn silence(seconds: f64) -> Vec<f32> {
     vec![0.0; (seconds * SAMPLE_RATE as f64) as usize]
 }
@@ -128,27 +168,24 @@ fn live_words_arrive_mid_sentence_without_committing_a_guess() {
     let clip = spoken("Please send the updated meeting notes to the team on Friday morning.");
     let final_text = engine.transcribe(&clip, None).unwrap().text;
     let middle = &clip[..clip.len() / 2];
-    let words = engine.caption(middle, None, false).unwrap();
+    let words = engine.caption(middle, None, false).unwrap().unwrap();
     assert!(words.to_lowercase().contains("send"), "heard: {words}");
     assert!(!words.to_lowercase().contains("friday"));
-    // The level meter can call a pause before the speech detector does.
-    // Still show the words without caching a cut-off ending for release.
-    let early_pause = engine.caption(middle, None, true).unwrap();
-    assert!(
-        early_pause.to_lowercase().contains("send"),
-        "early pause: {early_pause}"
-    );
+    // The level meter can call a pause before the speech detector does. Ask to
+    // be called again, and don't cache a cut-off ending for release.
+    assert_eq!(engine.caption(middle, None, true).unwrap(), None);
+    assert!(!engine.preview(middle, None).unwrap());
     let result = engine.transcribe(&clip, None).unwrap();
     assert_eq!(result.text, final_text);
     assert_eq!(result.previewed, 0);
 
-    assert_eq!(engine.caption(&silence(1.0), None, false).unwrap(), "");
+    assert_eq!(engine.caption(&silence(1.0), None, false).unwrap().unwrap(), "");
     engine.preview_stopper().cancel();
-    assert_eq!(engine.caption(middle, None, false).unwrap(), "");
+    assert_eq!(engine.caption(middle, None, false).unwrap().unwrap(), "");
     engine.discard_previews();
     let mut paused = clip.clone();
     paused.extend(silence(0.6));
-    let words = engine.caption(&paused, None, true).unwrap();
+    let words = engine.caption(&paused, None, true).unwrap().unwrap();
     assert!(words.to_lowercase().contains("friday"), "heard: {words}");
     let result = engine.transcribe(&paused, None).unwrap();
     assert_eq!(result.previewed, 1);

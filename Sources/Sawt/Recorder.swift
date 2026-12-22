@@ -4,7 +4,8 @@ import SawtKit
 /// Captures the microphone as 16 kHz mono floats, the format models take.
 ///
 /// Each recording gets its own engine, so a microphone plugged in or unplugged
-/// since the last one just works.
+/// since the last one just works. One that changes during a recording stops the
+/// engine, and the recording carries on with a new one.
 final class Recorder: @unchecked Sendable {
     enum Failure: LocalizedError {
         case noInput
@@ -19,8 +20,15 @@ final class Recorder: @unchecked Sendable {
     }
 
     static let sampleRate = 16_000.0
+    private static let settling: TimeInterval = 0.2
 
-    private let engine = AVAudioEngine()
+    /// Set up on any thread, under `setup`. Everything else is on the main one.
+    private var engine = AVAudioEngine()
+    private let setup = NSLock()
+    private var prepared = false
+    /// Watches for a change of microphone while recording.
+    private var changes: NSObjectProtocol?
+
     private let lock = NSLock()
     private var samples: [Float] = []
     private var latestLevel: Float = 0
@@ -46,14 +54,19 @@ final class Recorder: @unchecked Sendable {
 
     /// Copy on the speech worker. Sharing the array with a full preview
     /// would make the next microphone callback copy the entire take.
-    func snapshot(recentOnly: Bool) -> [Float] {
+    func snapshot() -> [Float] {
         lock.lock()
         defer { lock.unlock() }
-        let count = recentOnly ? Int(6 * Self.sampleRate) : samples.count
-        return samples.withUnsafeBufferPointer { Array($0.suffix(count)) }
+        return samples.withUnsafeBufferPointer { Array($0) }
     }
 
-    func start() throws {
+    /// Most of the time it takes to open the microphone goes into this, and it
+    /// leaves the microphone off. `start` does it if nobody has, and waits for
+    /// it if it's still going on. Safe from any thread.
+    func prepare() throws {
+        setup.lock()
+        defer { setup.unlock() }
+        guard !prepared else { return }
         let input = engine.inputNode
         let source = input.outputFormat(forBus: 0)
         guard source.sampleRate > 0, source.channelCount > 0 else { throw Failure.noInput }
@@ -72,11 +85,41 @@ final class Recorder: @unchecked Sendable {
             self?.append(buffer, heardAt: time, converter: converter, target: target)
         }
         engine.prepare()
+        prepared = true
+    }
+
+    func start() throws {
+        try prepare()
+        // The engine posts this from a thread of its own, where releasing it would hang.
+        let changes = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            self?.reconnect()
+        }
         do {
             try engine.start()
         } catch {
-            input.removeTap(onBus: 0)
+            NotificationCenter.default.removeObserver(changes)
+            engine.inputNode.removeTap(onBus: 0)
+            prepared = false
             throw error
+        }
+        self.changes = changes
+    }
+
+    /// Carries on after headphones or another microphone came or went, which
+    /// stops the engine. What was recorded so far stays.
+    private func reconnect() {
+        guard let changes, !engine.isRunning else { return }
+        NotificationCenter.default.removeObserver(changes)
+        engine.inputNode.removeTap(onBus: 0)
+        engine = AVAudioEngine()
+        prepared = false
+        do {
+            try start()
+        } catch {
+            // macOS can take a moment to settle on the next microphone.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.settling) { [weak self] in self?.reconnect() }
         }
     }
 
@@ -95,6 +138,8 @@ final class Recorder: @unchecked Sendable {
 
     /// Stops capturing and returns everything recorded.
     func stop() -> [Float] {
+        if let changes { NotificationCenter.default.removeObserver(changes) }
+        changes = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         lock.lock()

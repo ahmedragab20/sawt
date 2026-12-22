@@ -35,6 +35,8 @@ final class Dictation {
     private var engine: SpeechEngine?
     /// Open while the key is held.
     private var recorder: Recorder?
+    /// Set up, but off, while a press may still become a hold.
+    private var nextRecorder: Recorder?
     /// Where the latest hold's text lands.
     private var landing: Landing?
     /// Released, but still capturing the release tail.
@@ -131,6 +133,8 @@ final class Dictation {
     /// never reach the microphone or the pill.
     func handle(_ action: HoldGesture.Action) {
         switch action {
+        case .prepare:
+            prepare()
         case .begin:
             begin()
         case .finish:
@@ -154,6 +158,23 @@ final class Dictation {
         example = WaterDemo.example(on: hud)
     }
 
+    /// Gets the microphone ready without turning it on, so that a press that
+    /// becomes a hold starts recording sooner.
+    private func prepare() {
+        guard recorder == nil, engine != nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            return
+        }
+        let next = Recorder()
+        nextRecorder = next
+        DispatchQueue.global(qos: .userInteractive).async { try? next.prepare() }
+        // A tap or a shortcut never uses it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            MainActor.assumeIsolated {
+                if self?.nextRecorder === next { self?.nextRecorder = nil }
+            }
+        }
+    }
+
     private func begin() {
         example?.cancel()
         example = nil
@@ -173,10 +194,17 @@ final class Dictation {
         // Resolve focus while the microphone opens, before showing any UI.
         let landing = Landing(front: NSWorkspace.shared.frontmostApplication, review: settings.reviewsDictation,
                               learn: sessions.enabled)
-        let recorder = Recorder()
+        var recorder = nextRecorder ?? Recorder()
+        nextRecorder = nil
         let asked = Recorder.now
         do {
-            try recorder.start()
+            do {
+                try recorder.start()
+            } catch {
+                // The microphone may have changed since the key went down.
+                recorder = Recorder()
+                try recorder.start()
+            }
         } catch {
             fail(error.localizedDescription, for: 3)
             return
@@ -249,10 +277,12 @@ final class Dictation {
         previewing = (recorder, engine, kind, trail.voiced)
         let appliesEdits = settings.appliesEdits
         worker.async { [self] in
-            let samples = recorder.snapshot(recentOnly: kind == .live)
+            let samples = recorder.snapshot()
             let words: String?
+            let settled: Bool
             if captions, kind != .checkpoint {
                 let raw = engine.caption(samples, language: language, clean: appliesEdits, paused: kind == .pause)
+                settled = raw != nil
                 // A pause can return many minutes of text. Only the end
                 // is displayed. Keep context fixes out of the audio cache.
                 words = raw.flatMap { text in
@@ -260,13 +290,15 @@ final class Dictation {
                     return fittingContext(in: String(text.suffix(512)), landing.surroundings)
                 }
             } else {
-                engine.preview(samples, language: language, clean: appliesEdits, checkpoint: kind == .checkpoint)
+                settled = engine.preview(samples, language: language, clean: appliesEdits, checkpoint: kind == .checkpoint)
                 words = nil
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.previewing = nil
-                    guard self.landing === landing, self.settings.showsLiveWords, let words else { return }
+                    guard self.landing === landing else { return }
+                    if kind == .pause, !settled { self.schedule.unsettled() }
+                    guard self.settings.showsLiveWords, let words else { return }
                     self.hud.caption(words, settled: kind == .pause)
                 }
             }
@@ -301,9 +333,7 @@ final class Dictation {
         guard let recorder, let engine, let landing else { return }
         let released = Recorder.now
         let trail = recorder.heard.trail
-        if previewing == nil, trail.quiet(at: Recorder.sampleRate) >= ReleaseTail.quietBefore {
-            preview(with: engine, language: settings.language(for: engine.modelID), releasing: true)
-        }
+        preview(with: engine, language: settings.language(for: engine.modelID), releasing: true)
         self.landing = nil
         self.recorder = nil
         stopPreviews(for: recorder, cancelled: false)

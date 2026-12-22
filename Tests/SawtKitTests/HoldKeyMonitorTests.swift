@@ -56,30 +56,30 @@ import Testing
     @Test(arguments: [58, 61] as [CGKeyCode])
     func holdingEitherOptionKeyBeginsOnTheMainThread(key: CGKeyCode) async {
         let result = await seen(after: [Key(code: key, flags: .maskAlternate)])
-        #expect(result.map(\.action) == [.begin])
-        #expect(result.map(\.onMain) == [true])
+        #expect(result.map(\.action) == [.prepare, .begin])
+        #expect(result.map(\.onMain) == [true, true])
     }
 
     /// The microphone stays off: there is nothing to begin or cancel.
-    @Test func aTapDoesNothing() async {
-        #expect(await seen(after: [Self.press, Self.release]).isEmpty)
+    @Test func aTapOnlyPrepares() async {
+        #expect(await seen(after: [Self.press, Self.release]).map(\.action) == [.prepare])
     }
 
     @Test(arguments: [arrow, shift])
-    func aShortcutDoesNothing(key: Key) async {
-        #expect(await seen(after: [Self.press, key, Self.release]).isEmpty)
+    func aShortcutOnlyPrepares(key: Key) async {
+        #expect(await seen(after: [Self.press, key, Self.release]).map(\.action) == [.prepare])
     }
 
     @Test func aKeyPressedDuringAHoldCancelsIt() async {
         var arrow = Self.arrow
         arrow.after = Self.held
-        #expect(await seen(after: [Self.press, arrow]).map(\.action) == [.begin, .cancel])
+        #expect(await seen(after: [Self.press, arrow]).map(\.action) == [.prepare, .begin, .cancel])
     }
 
     @Test func aReleaseEndsTheHoldSoTheKeyWorksAgain() async {
         var release = Self.release
         release.after = Self.held
         let actions = await seen(after: [Self.press, release, Self.press]).map(\.action)
-        #expect(actions == [.begin, .finish, .begin])
+        #expect(actions == [.prepare, .begin, .finish, .prepare, .begin])
     }
 }

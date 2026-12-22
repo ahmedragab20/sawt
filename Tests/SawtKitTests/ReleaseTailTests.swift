@@ -48,6 +48,29 @@ import Testing
         #expect(waits(tail.step(trail: empty, heardUntil: 10.1, now: 10), ReleaseTail.full))
     }
 
+    /// A buffer of a steady tone this loud, in dBFS.
+    private func sound(_ decibels: Float) -> [Float] {
+        let amplitude = 2.0.squareRoot() * pow(10, Double(decibels) / 20)
+        return (0..<1600).map { Float(amplitude * sin(Double($0) * 0.2)) }
+    }
+
+    /// Half of a soft voice is no louder than room noise can get.
+    @Test func lettingGoMidWordKeepsTheFullTailForASoftVoiceToo() {
+        var speaking = VoiceTrail()
+        speaking.add(sound(-40))
+        for _ in 0..<4 { speaking.add(sound(-52)) }
+        let tail = ReleaseTail(trail: speaking, rate: rate, releasedAt: 10)
+        #expect(waits(tail.step(trail: speaking, heardUntil: 10.05, now: 10), ReleaseTail.full))
+    }
+
+    @Test func roomNoiseAfterAVoiceIsStillAPause() {
+        var paused = VoiceTrail()
+        paused.add(sound(-30))
+        for _ in 0..<4 { paused.add(sound(-55)) }
+        let tail = ReleaseTail(trail: paused, rate: rate, releasedAt: 10)
+        #expect(tail.step(trail: paused, heardUntil: 10.02, now: 10.06) == .end)
+    }
+
     /// The microphone stalled, so the audio from before the release never comes.
     @Test func itNeverOutlastsTheFullTail() {
         let paused = trail(quiet: 0.4)
