@@ -4,3 +4,5 @@ build/
 *.xcodeproj
 .DS_Store
 core/target/
+# Trained models, too large for Git; see README.
+models/

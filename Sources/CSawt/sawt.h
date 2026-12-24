@@ -27,11 +27,26 @@ char *sawt_catalog_json(char **error);
 bool sawt_model_install(const char *model_id, SawtProgress progress, void *context, char **error);
 // Also deletes a partial download of the model.
 bool sawt_model_remove(const char *model_id, char **error);
-SawtEngine *sawt_engine_load(const char *model_id, char **error);
+// `thinker_path` is the model that finishes the text, or NULL for none. An engine
+// whose thinker didn't load still works and pastes what was heard; `error` then
+// says why.
+SawtEngine *sawt_engine_load(const char *model_id, const char *thinker_path, char **error);
 
 // Samples are 16 kHz mono floats. `language` may be NULL. The text is empty when
 // the audio holds no speech. Use one engine from one thread at a time.
 char *sawt_engine_transcribe(SawtEngine *engine, const float *samples, size_t count, const char *language, char **error);
+
+// Turns what was heard into what is pasted: slips go, spoken corrections and line
+// breaks are made, lists take shape, and names are written as they are on screen
+// or were learned. Same thread as sawt_engine_transcribe, right after it.
+//
+// place_json says where the text lands and what the user wants done, all optional:
+// {"screen": "text around it", "app": "bundle id", "edits": true, "lists": true,
+// "personal": true, "learns": false}. NULL means nothing is known. `personal`
+// counts what was learned from the user; `learns` lets names on screen that were
+// put right be remembered. If the thinker fails, *error says why, and only what
+// was learned is applied.
+char *sawt_engine_edit(SawtEngine *engine, const char *text, const char *place_json, char **error);
 
 // Transcribes ahead of time what is settled in a recording still being made, so
 // sawt_engine_transcribe has less left to do when it ends. `samples` is the whole
@@ -67,31 +82,15 @@ int32_t sawt_word_errors(const char *reference, const char *text);
 bool sawt_engine_takes_vocabulary(const SawtEngine *engine);
 void sawt_engine_set_vocabulary(SawtEngine *engine, const char *terms_json);
 
-// Makes the edits spoken in English text: corrections ("no wait"), "scratch
-// that", fillers, and "new line". Other text comes back unchanged.
-char *sawt_apply_edits(const char *text, char **error);
-
-// Turns a dictated list into list text. Other text comes back unchanged.
-char *sawt_format_lists(const char *text, char **error);
-
-// Where a dictation lands, as JSON: {"screen": "text around it", "app": "bundle
-// id"}, both optional. NULL means nothing is known.
-//
-// Terms a model should expect there, as a JSON array: what learned rules mean,
-// then the terms on screen.
-char *sawt_context_terms(const char *context_json, char **error);
-
-// Applies learned rules, then puts terms on screen in place of words that
-// sound like them. Other text comes back unchanged.
-char *sawt_fit_context(const char *text, const char *context_json, char **error);
-
-// Only accept grounded spelling edits to the draft. edits_json contains
-// {"edits":[{"from":"cash","to":"cache"}]}. NULL means keep the draft.
-char *sawt_review(const char *draft, const char *speech, const char *screen, const char *edits_json);
+// Terms a speech model should expect where a dictation lands, as a JSON array:
+// what learned rules mean, then the names on screen. See sawt_engine_edit for
+// place_json. Same thread as sawt_engine_transcribe.
+char *sawt_engine_terms(const SawtEngine *engine, const char *place_json, char **error);
 
 // The fixes between pasted text and what the field holds now that look like a
-// mishearing put right, as a JSON array of {heard, meant}.
-char *sawt_corrections(const char *pasted, const char *edited, char **error);
+// mishearing put right, as a JSON array of {heard, meant}. The word list of the
+// model at `thinker`, which may be NULL, tells those from a change of mind.
+char *sawt_corrections(const char *pasted, const char *edited, const char *thinker, char **error);
 
 // Counts one more sighting of a fix. `app` may be NULL. `real_word` says the
 // heard word is a real word, which limits where the rule applies.
@@ -100,5 +99,10 @@ bool sawt_rule_record(const char *heard, const char *meant, const char *app, boo
 // The learned rules: a JSON array of {heard, meant, seen, app, real_word, active}.
 char *sawt_rules_json(char **error);
 bool sawt_rule_remove(const char *heard, const char *meant, char **error);
+
+// Names on screen that were put right and are remembered: a JSON array.
+char *sawt_names_json(char **error);
+// Forgets one name, or all of them if `name` is NULL.
+bool sawt_name_forget(const char *name, char **error);
 
 #endif

@@ -1,27 +1,43 @@
 //! Learns from the fixes people make to what sawt pasted. When the text in the
-//! field later differs from what was pasted by a few words that sound like
-//! what was there ("salt" fixed to "sawt"), each fix becomes a rule. A rule
-//! counts once it has been seen [`PROMOTE_AFTER`] times, so one stray edit
-//! changes nothing. Rewording is not a mishearing and is ignored.
+//! field later differs from what was pasted by a few words that look like what
+//! was there ("salt" fixed to "sawt"), each fix becomes a rule. A rule counts
+//! once it has been seen [`PROMOTE_AFTER`] times, so one stray edit changes
+//! nothing. Rewording is not a mishearing and is ignored.
 //!
 //! A rule whose heard word is a real word ("salt") would break the text where
 //! that word was meant, so it applies only in the app it was learned in, or
 //! when its term is on screen. The shell decides what a real word is, with the
-//! platform's spell checker.
+//! platform's spell checker. Between two words that everybody uses nothing is
+//! learned, unless one is a name for the other; the thinker's word list, which
+//! covers every language, tells which words those are.
 //!
-//! Rules are words only, stored as JSON in sawt's data folder. No audio, and
+//! Names on screen that sawt put right are remembered as well, so that saying
+//! them later finds them where they aren't on screen.
+//!
+//! Both are words only, stored as JSON in sawt's data folder. No audio, and
 //! no text around them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::context::sounds_alike;
+use crate::thinker::pieces::{Comparer, Form};
+use crate::thinker::words::ends_sentence;
 use crate::{Error, Result};
 
 /// Sightings after which a rule applies.
 pub const PROMOTE_AFTER: u32 = 2;
+
+/// How alike a mishearing and what was meant are at least: one letter in four
+/// may differ. A name everybody uses has to be closer to another, "Katherine"
+/// to "Catherine".
+const ALIKE: f32 = 3.0 / 4.0;
+const NAMES_ALIKE: f32 = 5.0 / 6.0;
+
+/// Names remembered. The ones not said for longest go first.
+const MAX_NAMES: usize = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
@@ -94,15 +110,20 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
 
 /// Word-level fixes between `pasted` and `edited` that look like a mishearing
 /// put right, as `(heard, meant)` pairs. Each side of a pair is one to three
-/// words, and the pair sounds alike. Empty when the edit rewords, adds, or
-/// removes text, or changes more than a few places.
-pub fn corrections(pasted: &str, edited: &str) -> Vec<(String, String)> {
+/// words, and the two look alike. Empty when the edit rewords, adds, or removes
+/// text, or changes more than a few places.
+///
+/// Between words that everybody uses, as `is_everyday` tells, a fix is likelier
+/// a change of mind: "Thursday" to "Tuesday". Of those only a name for one that
+/// is nearly the same counts, and an abbreviation: "json" to "JSON".
+pub fn corrections(pasted: &str, edited: &str, is_everyday: impl Fn(&str) -> bool) -> Vec<(String, String)> {
     const MAX_GROUPS: usize = 3;
     const MAX_SIDE: usize = 3;
     const MAX_PURE: usize = 2;
 
+    let edited_tokens = tokens(edited);
     let a: Vec<&str> = tokens(pasted).iter().map(|t| t.core).collect();
-    let b: Vec<&str> = tokens(edited).iter().map(|t| t.core).collect();
+    let b: Vec<&str> = edited_tokens.iter().map(|t| t.core).collect();
     if a.is_empty() || b.is_empty() || a == b {
         return Vec::new();
     }
@@ -177,26 +198,153 @@ pub fn corrections(pasted: &str, edited: &str) -> Vec<(String, String)> {
         if removed > MAX_SIDE || added > MAX_SIDE {
             return Vec::new();
         }
-        groups.push((a[old.clone()].join(" "), b[new.clone()].join(" "), removed, added));
+        let before = edited_tokens[..prefix + new.start].last();
+        groups.push(Group {
+            heard: a[old.clone()].join(" "),
+            meant: b[new.clone()].join(" "),
+            one_word: removed == 1 && added == 1,
+            starts_sentence: before.is_none_or(|word| ends_sentence(&edited[word.start..word.end])),
+        });
     }
     if runs.len() > MAX_GROUPS || changed * 2 > original_len {
         return Vec::new();
     }
 
+    let is_everyday = |text: &str| {
+        text.split([' ', '-', '\'', '’'])
+            .all(|word| word.chars().all(char::is_alphabetic) && is_everyday(word))
+    };
     groups
         .into_iter()
-        .filter(|(heard, meant, removed, added)| {
-            if !sounds_alike(heard, meant) {
-                return false;
-            }
-            if heard.to_lowercase() == meant.to_lowercase() {
+        .filter(|group| {
+            let everyday = is_everyday(&group.heard) && is_everyday(&group.meant);
+            if group.heard.to_lowercase() == group.meant.to_lowercase() {
                 // Only a case fix of a single word is worth learning.
-                return *removed == 1 && *added == 1;
+                return group.one_word && (!everyday || group.is_abbreviation());
             }
-            true
+            let alike = alike(&group.heard, &group.meant);
+            if everyday {
+                return group.is_name() && (NAMES_ALIKE..1.0).contains(&alike);
+            }
+            alike >= ALIKE
         })
-        .map(|(heard, meant, _, _)| (heard, meant))
+        .map(|group| (group.heard, group.meant))
         .collect()
+}
+
+/// A few words that were replaced.
+struct Group {
+    heard: String,
+    meant: String,
+    one_word: bool,
+    starts_sentence: bool,
+}
+
+impl Group {
+    /// It was given a capital that isn't just the first of a sentence.
+    fn is_name(&self) -> bool {
+        let own = usize::from(self.starts_sentence);
+        self.meant.chars().skip(own).any(char::is_uppercase)
+    }
+
+    /// It was given a capital further in. With two letters it could be a word
+    /// that is said all the time: "us" and "US".
+    fn is_abbreviation(&self) -> bool {
+        let mut letters = self.meant.chars().skip(1);
+        letters.any(char::is_uppercase) && self.meant.chars().count() > 2
+    }
+}
+
+/// How alike two texts are, from 0 to 1. Case, spaces and marks don't matter.
+fn alike(heard: &str, meant: &str) -> f32 {
+    let form = |text: &str| {
+        let letters = text.chars().filter(|letter| letter.is_alphanumeric());
+        Form::new(&letters.flat_map(char::to_lowercase).collect::<String>())
+    };
+    Comparer::new(&form(heard)).alike(&form(meant))
+}
+
+/// The list in the JSON file at `path`. A missing file is an empty list.
+fn read<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|err| Error::Manifest(format!("{}: {err}", path.display())))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Writes `list` to a temp file beside the real one, then renames it over, so
+/// a crash never leaves half a file.
+fn write<T: Serialize>(path: &Path, list: &[T]) -> Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        fs::create_dir_all(dir)?;
+    }
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    let json = serde_json::to_vec_pretty(list).map_err(|err| Error::Manifest(err.to_string()))?;
+    fs::write(&temp, json)?;
+    if let Err(err) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+/// Names on screen that were put right when they were said, the latest last.
+#[derive(Debug)]
+pub struct SaidNames {
+    path: PathBuf,
+    names: Vec<String>,
+}
+
+impl SaidNames {
+    /// Names at `<data dir>/names.json`.
+    pub fn open_default() -> Result<Self> {
+        Self::open(&crate::store::data_dir()?.join("names.json"))
+    }
+
+    pub fn open(path: &Path) -> Result<Self> {
+        Ok(Self {
+            path: path.to_owned(),
+            names: read(path)?,
+        })
+    }
+
+    pub fn list(&self) -> &[String] {
+        &self.names
+    }
+
+    /// Remembers names that were just said, and saves if any of them is new or
+    /// hadn't been said for long.
+    pub fn note(&mut self, said: &[String]) -> Result<()> {
+        let mut changed = false;
+        for name in said {
+            let known = self.names.iter().position(|known| known == name);
+            if known.is_some_and(|at| at >= self.names.len() / 2) {
+                continue;
+            }
+            if let Some(at) = known {
+                self.names.remove(at);
+            }
+            self.names.push(name.clone());
+            changed = true;
+        }
+        if !changed {
+            return Ok(());
+        }
+        let extra = self.names.len().saturating_sub(MAX_NAMES);
+        self.names.drain(..extra);
+        write(&self.path, &self.names)
+    }
+
+    /// Forgets `name`, or every name without one, and saves.
+    pub fn forget(&mut self, name: Option<&str>) -> Result<()> {
+        self.names.retain(|known| name.is_some_and(|name| known != name));
+        write(&self.path, &self.names)
+    }
 }
 
 /// The learned rules, kept in one JSON file.
@@ -214,16 +362,9 @@ impl Rules {
 
     /// Rules at `path`. A missing file is no rules yet.
     pub fn open(path: &Path) -> Result<Self> {
-        let rules = match fs::read(path) {
-            Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|err| Error::Manifest(format!("{}: {err}", path.display())))?
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => return Err(err.into()),
-        };
         Ok(Self {
             path: path.to_owned(),
-            rules,
+            rules: read(path)?,
         })
     }
 
@@ -231,7 +372,8 @@ impl Rules {
         &self.rules
     }
 
-    /// Counts one more sighting of a fix and saves.
+    /// Counts one more sighting of a fix and saves. `real_word` says whether
+    /// `heard` is a real word.
     pub fn record(&mut self, heard: &str, meant: &str, app: Option<&str>, real_word: bool) -> Result<()> {
         if heard.is_empty() || meant.is_empty() || heard == meant {
             return Ok(());
@@ -268,22 +410,8 @@ impl Rules {
         self.save()
     }
 
-    /// Writes the rules to a temp file beside the real one, then renames it
-    /// over, so a crash never leaves half a file.
     fn save(&self) -> Result<()> {
-        if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            fs::create_dir_all(dir)?;
-        }
-        let mut temp = self.path.as_os_str().to_owned();
-        temp.push(".tmp");
-        let temp = PathBuf::from(temp);
-        let json = serde_json::to_vec_pretty(&self.rules).map_err(|err| Error::Manifest(err.to_string()))?;
-        fs::write(&temp, json)?;
-        if let Err(err) = fs::rename(&temp, &self.path) {
-            let _ = fs::remove_file(&temp);
-            return Err(err.into());
-        }
-        Ok(())
+        write(&self.path, &self.rules)
     }
 
     /// `text` with the active rules applied, whole words only. A real-word rule
@@ -369,6 +497,11 @@ mod tests {
 
     use super::*;
 
+    /// What is learned if no word is an everyday one.
+    fn corrections(pasted: &str, edited: &str) -> Vec<(String, String)> {
+        super::corrections(pasted, edited, |_| false)
+    }
+
     static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
     fn temp_dir() -> PathBuf {
@@ -397,6 +530,31 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn names_that_were_said_are_kept_until_newer_ones_need_the_room() {
+        let path = temp_dir().join("names.json");
+        let names = |range: std::ops::Range<usize>| range.map(|at| format!("name{at}")).collect::<Vec<_>>();
+        let mut said = SaidNames::open(&path).unwrap();
+        said.note(&names(0..MAX_NAMES)).unwrap();
+        // Saying the oldest one again keeps it.
+        said.note(&names(0..1)).unwrap();
+        said.note(&["Kubernetes".to_owned()]).unwrap();
+
+        let mut said = SaidNames::open(&path).unwrap();
+        assert_eq!(said.list().len(), MAX_NAMES);
+        assert_eq!(said.list().last().unwrap(), "Kubernetes");
+        assert!(said.list().contains(&"name0".to_owned()) && !said.list().contains(&"name1".to_owned()));
+        said.forget(Some("Kubernetes")).unwrap();
+        assert!(
+            !SaidNames::open(&path)
+                .unwrap()
+                .list()
+                .contains(&"Kubernetes".to_owned())
+        );
+        said.forget(None).unwrap();
+        assert!(SaidNames::open(&path).unwrap().list().is_empty());
     }
 
     #[test]
@@ -500,8 +658,69 @@ mod tests {
     }
 
     #[test]
-    fn a_swap_of_words_that_do_not_sound_alike_is_ignored() {
-        assert!(corrections("Open the red door", "Open the blue door").is_empty());
+    fn a_mishearing_looks_like_what_was_meant_in_every_language() {
+        for (heard, meant) in [
+            ("salt", "sawt"),
+            ("jason", "JSON"),
+            ("get hub", "GitHub"),
+            ("user state", "useState"),
+            ("plan dot md", "PLAN.md"),
+            ("snake case", "snake_case"),
+            ("ok", "OK"),
+            ("Miller", "Müller"),
+            ("Łukasa", "Łukasza"),
+            ("احمد", "أحمد"),
+            ("Γιάννι", "Γιάννη"),
+        ] {
+            assert_eq!(
+                corrections(&format!("1 2 3 {heard} 4"), &format!("1 2 3 {meant} 4")),
+                [pair(heard, meant)]
+            );
+        }
+        for (old, new) in [
+            ("red", "blue"),
+            ("a new event", "Neovim"),
+            ("Hi", "Hey"),
+            ("Thanks", "Thank you"),
+        ] {
+            assert!(corrections(&format!("1 2 3 {old} 4"), &format!("1 2 3 {new} 4")).is_empty());
+        }
+    }
+
+    #[test]
+    fn between_everyday_words_only_a_name_nearly_the_same_is_learned() {
+        let is_everyday = |word: &str| !["sawt", "Zustand", "useState", "أحمد"].contains(&word);
+        let learned = |pasted: &str, edited: &str| super::corrections(pasted, edited, is_everyday);
+        for (heard, meant) in [
+            ("cast", "cost"),
+            ("parser", "parse"),
+            ("Thursday", "Tuesday"),
+            // The same word, written another way.
+            ("will", "Will"),
+            ("us", "US"),
+            ("its", "it's"),
+            ("follow up", "follow-up"),
+        ] {
+            assert_eq!(learned(&format!("1 2 3 {heard} 4"), &format!("1 2 3 {meant} 4")), []);
+        }
+        for (heard, meant) in [
+            ("Catherine", "Katherine"),
+            ("salt", "sawt"),
+            ("zoo stand", "Zustand"),
+            ("use state", "useState"),
+            ("package jason", "package.json"),
+            ("json", "JSON"),
+            ("Url", "URL"),
+            ("احمد", "أحمد"),
+        ] {
+            let fixes = learned(&format!("1 2 3 {heard} 4"), &format!("1 2 3 {meant} 4"));
+            assert_eq!(fixes, [pair(heard, meant)]);
+        }
+        // Any word has a capital at the start of a sentence.
+        assert_eq!(
+            learned("It is late. Your right, go on.", "It is late. You're right, go on."),
+            []
+        );
     }
 
     #[test]

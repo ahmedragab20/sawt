@@ -7,9 +7,9 @@ import Testing
 
     @Test func aNewHoldCannotOverwriteAnUnpastedTakeOrRetargetItsMenuAction() {
         var history = DictationHistory()
-        let first = history.remember(text: "First.", raw: "first", review: "kept", pasted: false, at: now)
-        let second = history.remember(text: "Next", raw: "Next", review: "", pasted: true, at: now)
-        let latest = history.remember(text: "Third", raw: "Third", review: "", pasted: false, at: now)
+        let first = history.remember(text: "First.", raw: "first", pasted: false, at: now)
+        let second = history.remember(text: "Next", raw: "Next", pasted: true, at: now)
+        let latest = history.remember(text: "Third", raw: "Third", pasted: false, at: now)
         #expect(history.entries.map(\.id) == [latest, first])
         #expect(history[first]?.text == "First.")
         #expect(history[first]?.raw == "first")
@@ -25,7 +25,7 @@ import Testing
     @Test func recoveryIsBoundedAndEachExpiryOnlyClearsItsOwnRecording() {
         var history = DictationHistory()
         let ids = (0..<6).map { index in
-            history.remember(text: "same", raw: "same", review: "", pasted: false,
+            history.remember(text: "same", raw: "same", pasted: false,
                              at: now.addingTimeInterval(Double(index)))
         }
         #expect(history.entries.map(\.id) == Array(ids.dropFirst().reversed()))

@@ -5,6 +5,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+if [[ ! -f models/thinker.gguf ]]; then
+  echo "error: a release needs models/thinker.gguf, the model that finishes the text" >&2
+  exit 1
+fi
+
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' scripts/Info.plist)"
 bash scripts/bundle.sh
 

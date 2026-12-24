@@ -44,7 +44,7 @@ final class Dictation {
         recorder: Recorder, engine: SpeechEngine, landing: Landing, end: DispatchWorkItem, released: TimeInterval
     )?
     private var pendingTranscriptions = 0
-    /// Keep delivery in recording order, even if the next draft needs no review.
+    /// Keep delivery in recording order.
     private var delivery: Task<Void, Never>?
     private(set) var history = DictationHistory()
     var lastDictation: DictationHistory.Entry? { history.entries.first }
@@ -64,6 +64,9 @@ final class Dictation {
         eventMask: [.normal, .warning, .critical], queue: .main
     )
     private var shortOnMemory = false
+
+    /// The model that finishes the text didn't load.
+    var pastesAsHeard: Bool { engine?.editingFailure != nil }
 
     var isBusy: Bool {
         recorder != nil || pendingTranscriptions > 0
@@ -192,8 +195,10 @@ final class Dictation {
             return
         }
         // Resolve focus while the microphone opens, before showing any UI.
-        let landing = Landing(front: NSWorkspace.shared.frontmostApplication, review: settings.reviewsDictation,
-                              learn: sessions.enabled)
+        let front = NSWorkspace.shared.frontmostApplication
+        let around = Surroundings(app: front?.bundleIdentifier, edits: settings.appliesEdits,
+                                  lists: settings.formatsLists, learns: settings.learnsCorrections)
+        let landing = Landing(front: front, around: around, learn: sessions.enabled)
         var recorder = nextRecorder ?? Recorder()
         nextRecorder = nil
         let asked = Recorder.now
@@ -246,24 +251,19 @@ final class Dictation {
             // A completed check can find no paste target at all. The user
             // can still see their words and choose where to insert them.
             landing.allowsCaptions = destination?.secure != true
-            var around = landing.appOnly
             if useContext, let destination, !landing.cancelled {
-                around.context = await Task.detached(priority: .userInitiated) {
+                landing.read(await Task.detached(priority: .userInitiated) {
                     await ScreenReader.snapshot(at: destination, allowOCR: allowOCR) { partial in
                         // Later reads can still help, but never hold up speech.
-                        landing.update(Surroundings(context: partial, app: landing.appOnly.app))
+                        landing.read(partial)
                     }
-                }.value
+                }.value)
             }
-            self?.arrived(around, for: landing, engine: engine)
+            // A later hold has its own; this one's would only drop its previews.
+            guard let self, self.landing === landing else { return }
+            let around = landing.surroundings
+            self.worker.async { engine.expect(namesFrom: around) }
         }
-    }
-
-    private func arrived(_ around: Surroundings, for landing: Landing, engine: SpeechEngine) {
-        landing.update(around)
-        // A later hold has its own; this one's would only drop its previews.
-        guard self.landing === landing else { return }
-        worker.async { engine.setVocabulary(contextTerms(around)) }
     }
 
     private func preview(with engine: SpeechEngine, language: String?, releasing: Bool = false) {
@@ -275,22 +275,21 @@ final class Dictation {
             return
         }
         previewing = (recorder, engine, kind, trail.voiced)
-        let appliesEdits = settings.appliesEdits
+        let clean = landing.surroundings.edits
         worker.async { [self] in
             let samples = recorder.snapshot()
             let words: String?
             let settled: Bool
             if captions, kind != .checkpoint {
-                let raw = engine.caption(samples, language: language, clean: appliesEdits, paused: kind == .pause)
+                let raw = engine.caption(samples, language: language, clean: clean, paused: kind == .pause)
                 settled = raw != nil
-                // A pause can return many minutes of text. Only the end
-                // is displayed. Keep context fixes out of the audio cache.
-                words = raw.flatMap { text in
-                    guard !text.isEmpty else { return nil }
-                    return fittingContext(in: String(text.suffix(512)), landing.surroundings)
-                }
+                // Guesses stay as heard. At a pause the text is finished, which
+                // also has it ready if the key comes up now.
+                let text = raw.map { kind == .pause ? engine.edit($0, for: landing.preview) : $0 }
+                // That can be many minutes of text. Only the end is displayed.
+                words = text.flatMap { $0.isEmpty ? nil : String($0.suffix(512)).replacing("\n", with: " ") }
             } else {
-                settled = engine.preview(samples, language: language, clean: appliesEdits, checkpoint: kind == .checkpoint)
+                settled = engine.preview(samples, language: language, clean: clean, checkpoint: kind == .checkpoint)
                 words = nil
             }
             DispatchQueue.main.async {
@@ -387,21 +386,23 @@ final class Dictation {
         _ samples: [Float], with engine: SpeechEngine, landing: Landing, releasedAt released: TimeInterval
     ) {
         let language = settings.language(for: engine.modelID)
-        let appliesEdits = settings.appliesEdits
-        let formatsLists = settings.formatsLists
         worker.async { [self] in
             let started = Recorder.now
             // The terms set when the screen was read change nothing set again;
             // if it was read too late, or not at all, this hold gets its own here.
-            engine.setVocabulary(contextTerms(landing.surroundings))
+            engine.expect(namesFrom: landing.surroundings)
             let result = Result {
-                let raw = try engine.transcribe(samples, language: language, clean: appliesEdits)
+                let raw = try engine.transcribe(samples, language: language, clean: landing.surroundings.edits)
+                let heard = Recorder.now
                 // The field or window may have arrived during transcription.
-                let draft = DictationDraft(raw: raw, around: landing.surroundings, appliesEdits: appliesEdits)
-                Self.log.debug("heard \(raw.utf16.count) units, draft \(draft.draft.utf16.count) units")
-                return draft
+                let text = engine.edit(raw, for: landing.surroundings)
+                Self.log.notice("""
+                    heard \(raw.utf16.count) units, finished \(text.utf16.count) units \
+                    in \(Int((Recorder.now - heard) * 1000)) ms
+                    """)
+                return FinishedDictation(raw: raw, text: text)
             }
-            let drafted = Recorder.now
+            let finished = Recorder.now
             let seconds = Double(samples.count) / Recorder.sampleRate
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -410,10 +411,10 @@ final class Dictation {
                         await previous?.value
                         Self.log.notice("""
                             tail and queue \(Int((started - released) * 1000)) ms, \
-                            speech and draft \(Int((drafted - started) * 1000)) ms, \
-                            delivery queue \(Int((Recorder.now - drafted) * 1000)) ms
+                            speech and finishing \(Int((finished - started) * 1000)) ms, \
+                            delivery queue \(Int((Recorder.now - finished) * 1000)) ms
                             """)
-                        await self.deliver(result, samples: samples, landing: landing, language: language, formatsLists: formatsLists)
+                        await self.deliver(result, samples: samples, landing: landing)
                         Self.log.notice(
                             "\(Int((Recorder.now - released) * 1000)) ms from release to text, \(seconds, format: .fixed(precision: 1)) s recorded"
                         )
@@ -423,9 +424,7 @@ final class Dictation {
         }
     }
 
-    private func deliver(
-        _ result: Result<DictationDraft, Error>, samples: [Float], landing: Landing, language: String?, formatsLists: Bool
-    ) async {
+    private func deliver(_ result: Result<FinishedDictation, Error>, samples: [Float], landing: Landing) async {
         defer {
             pendingTranscriptions -= 1
             if pendingTranscriptions == 0 { delivery = nil }
@@ -439,11 +438,7 @@ final class Dictation {
             return
         }
         do {
-            let draft = try result.get()
-            let started = Recorder.now
-            let finished = await draft.finish(
-                reviewer: landing.reviewer, language: language, formatsLists: formatsLists
-            )
+            let finished = try result.get()
             let ready = Recorder.now
             guard !finished.text.isEmpty else {
                 if recorder == nil && pendingTranscriptions == 1 {
@@ -452,12 +447,7 @@ final class Dictation {
                 }
                 return
             }
-            defer {
-                Self.log.notice("""
-                    \(finished.review, privacy: .public) in \(Int((ready - started) * 1000)) ms, \
-                    paste attempt \(Int((Recorder.now - ready) * 1000)) ms
-                    """)
-            }
+            defer { Self.log.notice("paste attempt \(Int((Recorder.now - ready) * 1000)) ms") }
             let pasted: Bool
             if let destination {
                 pasted = await corrections.paste(finished.text, into: destination)
@@ -466,7 +456,7 @@ final class Dictation {
                 pasted = false
             }
             if pasted, let destination, landing.learn, sessions.enabled {
-                sessions.pasted(VoiceSample(samples: samples, text: finished.text, app: landing.appOnly.app,
+                sessions.pasted(VoiceSample(samples: samples, text: finished.text, app: landing.surroundings.app,
                                             terminal: destination.terminalBuffer))
             }
             let id = remember(finished, pasted: pasted)
@@ -482,7 +472,7 @@ final class Dictation {
 
     private func remember(_ finished: FinishedDictation, pasted: Bool) -> Int {
         let id = history.remember(
-            text: finished.text, raw: finished.raw, review: finished.review, pasted: pasted, at: Date()
+            text: finished.text, raw: finished.raw, pasted: pasted, at: Date()
         )
         DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in
             self?.history.forget(id)
@@ -592,36 +582,39 @@ final class Dictation {
     }
 }
 
-/// Where one hold's text lands. It starts with only the app, and gains the
-/// text on screen once that has been read.
+/// Where one hold's text lands. It starts without the text on screen, and gains
+/// that once it has been read.
 private final class Landing: @unchecked Sendable {
-    let appOnly: Surroundings
     private var around: Surroundings
     private let lock = NSLock()
 
     let learn: Bool
-    let reviewer: LocalReview?
     let focus: Task<PasteDestination?, Never>
     @MainActor var allowsCaptions = false
     @MainActor var cancelled = false
 
-    @MainActor init(front: NSRunningApplication?, review: Bool, learn: Bool) {
+    @MainActor init(front: NSRunningApplication?, around: Surroundings, learn: Bool) {
         self.learn = learn
-        reviewer = review ? LocalReview() : nil
-        appOnly = Surroundings(app: front?.bundleIdentifier)
-        around = appOnly
+        self.around = around
         let pid = front?.processIdentifier
         focus = Task.detached(priority: .userInitiated) {
             pid.flatMap { ScreenReader.destination(pid: $0) }
         }
     }
 
-    func update(_ around: Surroundings) {
-        lock.withLock { self.around = around }
+    func read(_ context: DictationContext) {
+        lock.withLock { around.context = context }
     }
 
     /// Context is optional. The destination check before pasting is separate.
     var surroundings: Surroundings {
         lock.withLock { around }
+    }
+
+    /// For words that may still be cancelled, so nothing is remembered.
+    var preview: Surroundings {
+        var around = surroundings
+        around.learns = false
+        return around
     }
 }

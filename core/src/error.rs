@@ -22,6 +22,8 @@ pub enum Error {
     /// Another process is already downloading this file.
     Busy(String),
     Cancelled,
+    /// The model that tidies a transcript failed; the transcript is still good.
+    Thinker(String),
     Io(std::io::Error),
     Engine(transcribe_cpp::Error),
 }
@@ -34,7 +36,9 @@ impl fmt::Display for Error {
             Self::UnsupportedLanguage { model, language } => {
                 write!(f, "model `{model}` does not support language `{language}`")
             }
-            Self::Audio(message) | Self::Manifest(message) | Self::Download(message) => f.write_str(message),
+            Self::Audio(message) | Self::Manifest(message) | Self::Download(message) | Self::Thinker(message) => {
+                f.write_str(message)
+            }
             Self::Verification { file, expected, actual } => {
                 write!(
                     f,

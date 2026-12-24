@@ -1,15 +1,18 @@
 //! `sawt`: manage models, transcribe files, and score accuracy from a terminal.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use sawt_core::audio::read_wav;
 use sawt_core::catalog::{Catalog, Role};
+use sawt_core::editor::{Editor, Place};
 use sawt_core::engine::Engine;
 use sawt_core::eval;
 use sawt_core::store::{Phase, Store};
 use sawt_core::{Error, Result};
+use serde::Deserialize;
 
 const USAGE: &str = "\
 Usage:
@@ -18,20 +21,23 @@ Usage:
   sawt models remove <id>           Delete a downloaded model
   sawt transcribe <clip.wav>        Transcribe a 16 kHz mono WAV
   sawt eval <manifest.jsonl>        Score models on labeled clips
+  sawt edit                         Finish text as the app does; needs --thinker.
+                                    Reads one JSON object per line, with text as it
+                                    was heard and, optionally, screen for text nearby
 
 Options:
   --model <id>      Model to use; eval takes it more than once to compare
   --language <code> Language hint for transcribe, such as en or ar; eval reads it
                     from each clip
-  --dictation       Use native clean mode where supported, spoken edits,
-                    optional manifest screen context and list formatting
+  --thinker <file>  Finish each text as the app does, with this thinker.gguf, the
+                    model's clean mode and the screen text in the manifest
 ";
 
 struct Arguments {
     positional: Vec<String>,
     models: Vec<String>,
     language: Option<String>,
-    dictation: bool,
+    thinker: Option<PathBuf>,
 }
 
 fn parse(arguments: impl Iterator<Item = String>) -> Option<Arguments> {
@@ -39,14 +45,14 @@ fn parse(arguments: impl Iterator<Item = String>) -> Option<Arguments> {
         positional: Vec::new(),
         models: Vec::new(),
         language: None,
-        dictation: false,
+        thinker: None,
     };
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--model" => parsed.models.push(arguments.next()?),
             "--language" => parsed.language = Some(arguments.next()?),
-            "--dictation" => parsed.dictation = true,
+            "--thinker" => parsed.thinker = Some(arguments.next()?.into()),
             flag if flag.starts_with("--") => return None,
             _ => parsed.positional.push(argument),
         }
@@ -69,6 +75,7 @@ fn main() -> ExitCode {
         ["models", "remove", id] => remove(id),
         ["transcribe", clip] => transcribe(Path::new(clip), &arguments),
         ["eval", manifest] => evaluate(Path::new(manifest), &arguments),
+        ["edit"] if arguments.thinker.is_some() => edit(&arguments),
         _ => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -141,17 +148,43 @@ fn load(catalog: &Catalog, store: &Store, id: &str) -> Result<Engine> {
     Ok(engine)
 }
 
+fn open_editor(arguments: &Arguments) -> Result<Option<Editor>> {
+    arguments.thinker.as_deref().map(Editor::open).transpose()
+}
+
+/// Replays finishing the text, without recording, reading a window or pasting.
+fn edit(arguments: &Arguments) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Heard {
+        text: String,
+        #[serde(flatten)]
+        place: Place,
+    }
+    let mut editor = open_editor(arguments)?.expect("checked by the caller");
+    for line in std::io::stdin().lines() {
+        let heard: Heard = serde_json::from_str(&line?).map_err(|error| Error::Manifest(error.to_string()))?;
+        let start = Instant::now();
+        let text = editor.edit(&heard.text, None, &heard.place)?;
+        let milliseconds = start.elapsed().as_millis();
+        println!("{}", serde_json::json!({ "text": text, "milliseconds": milliseconds }));
+    }
+    Ok(())
+}
+
 fn transcribe(clip: &Path, arguments: &Arguments) -> Result<()> {
     let catalog = Catalog::bundled();
     let store = Store::open_default()?;
     let id = arguments.models.first().unwrap_or(&catalog.default_model);
     let mut engine = load(&catalog, &store, id)?;
-    engine.set_clean(arguments.dictation);
+    let mut editor = open_editor(arguments)?;
+    engine.set_clean(editor.is_some());
     let outcome = engine.transcribe(&read_wav(clip)?, arguments.language.as_deref())?;
-    if arguments.dictation {
-        println!("{}", eval::dictation_text(&outcome.text, &[], ""));
-    } else {
-        println!("{}", outcome.text);
+    match &mut editor {
+        Some(editor) => {
+            let times = engine.times(&outcome.text);
+            println!("{}", editor.edit(&outcome.text, times, &Place::default())?);
+        }
+        None => println!("{}", outcome.text),
     }
     eprintln!(
         "{}: {:.1} s of audio in {:.0} ms ({:.0}x), {} chunk(s)",
@@ -168,6 +201,7 @@ fn evaluate(manifest: &Path, arguments: &Arguments) -> Result<()> {
     let catalog = Catalog::bundled();
     let store = Store::open_default()?;
     let clips = eval::load_manifest(manifest)?;
+    let mut editor = open_editor(arguments)?;
     let installed: Vec<String> = catalog
         .models
         .iter()
@@ -191,7 +225,7 @@ fn evaluate(manifest: &Path, arguments: &Arguments) -> Result<()> {
     );
     for id in models {
         let mut engine = load(&catalog, &store, id)?;
-        let report = eval::run(&mut engine, &clips, arguments.dictation, &mut |result| {
+        let report = eval::run(&mut engine, editor.as_mut(), &clips, &mut |result| {
             if result.score.errors() > 0 {
                 eprintln!(
                     "  [{id}] {:.1}% {}",

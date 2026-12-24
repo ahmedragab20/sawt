@@ -8,7 +8,6 @@ public struct DictationHistory {
         public let date: Date
         public let text: String
         public let raw: String
-        public let review: String
         public fileprivate(set) var needsPaste: Bool
     }
 
@@ -22,12 +21,12 @@ public struct DictationHistory {
     }
 
     public mutating func remember(
-        text: String, raw: String, review: String, pasted: Bool, at date: Date
+        text: String, raw: String, pasted: Bool, at date: Date
     ) -> Int {
         entries.removeAll { !$0.needsPaste }
         if entries.count == 5 { entries.removeLast() }
         nextID += 1
-        entries.insert(Entry(id: nextID, date: date, text: text, raw: raw, review: review, needsPaste: !pasted), at: 0)
+        entries.insert(Entry(id: nextID, date: date, text: text, raw: raw, needsPaste: !pasted), at: 0)
         return nextID
     }
 

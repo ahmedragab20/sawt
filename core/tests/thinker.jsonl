@@ -1,0 +1,433 @@
+{"heard": "Let's meet at 3 pm. No wait. 4 p.m.", "pasted": "Let's meet at 4 p.m."}
+{"heard": "Let's meet at 3 p.m. No wait, 4 pm.", "pasted": "Let's meet at 4 pm."}
+{"heard": "Send the file to Sarah. Sorry, I mean Sam.", "pasted": "Send the file to Sam."}
+{"heard": "Send the file to Sarah, sorry, I mean Sam.", "pasted": "Send the file to Sam."}
+{"heard": "Book the flight for Tuesday. No wait. Wednesday morning.", "pasted": "Book the flight for Wednesday morning."}
+{"heard": "I'll call you tomorrow. No wait, I'll call you tonight.", "pasted": "I'll call you tonight."}
+{"heard": "Let's go with the blue one. Actually no, the red one.", "pasted": "Let's go with the red one."}
+{"heard": "Let's meet at the cafe. Wait, no, at the office.", "pasted": "Let's meet at the office."}
+{"heard": "Meet at the cafe, or rather, at the office.", "pasted": "Meet at the office."}
+{"heard": "The meeting is at 3. Correction, the meeting is at 4.", "pasted": "The meeting is at 4."}
+{"heard": "I can do Tuesday. No wait, I can do Wednesday.", "pasted": "I can do Wednesday."}
+{"heard": "I need three apples, no wait, five.", "pasted": "I need five apples."}
+{"heard": "I need 3 apples. No wait, 5.", "pasted": "I need 5 apples."}
+{"heard": "See you Monday at noon. No wait, Tuesday.", "pasted": "See you Tuesday at noon."}
+{"heard": "Can we meet at three? No wait, four?", "pasted": "Can we meet at four?"}
+{"heard": "Is it on Monday? Sorry, I mean Tuesday?", "pasted": "Is it on Tuesday?"}
+{"heard": "Is it three? No, four.", "pasted": "Is it three? No, four."}
+{"heard": "Can we meet at three? No wait, four people are coming.", "pasted": "Can we meet at three? No wait, four people are coming."}
+{"heard": "Tell Sarah to bring the cake. No wait, Sam.", "pasted": "Tell Sam to bring the cake."}
+{"heard": "Tell Zara to bring the cake, no wait, Sam.", "pasted": "Tell Sam to bring the cake."}
+{"heard": "Email John Smith about the invoice. Sorry, I mean Jane Doe.", "pasted": "Email Jane Doe about the invoice."}
+{"heard": "Meet me in London on the fifth. No wait, Paris.", "pasted": "Meet me in Paris on the fifth."}
+{"heard": "Tell Sarah to bring the cake. No wait, pie.", "pasted": "Tell Sarah to bring the pie."}
+{"heard": "Send the file to Sarah, I mean Sam.", "pasted": "Send the file to Sam."}
+{"heard": "Send the file to Sarah. I mean Sam", "pasted": "Send the file to Sam"}
+{"heard": "Let's meet on Tuesday, actually Wednesday.", "pasted": "Let's meet on Wednesday."}
+{"heard": "Book it for Tuesday, actually, Wednesday.", "pasted": "Book it for Wednesday."}
+{"heard": "The budget is $500, make that $700.", "pasted": "The budget is $700."}
+{"heard": "The budget is $500. Make that $700.", "pasted": "The budget is $700."}
+{"heard": "I need three apples, I mean five.", "pasted": "I need five apples."}
+{"heard": "Take the old logo and make that the header.", "pasted": "Take the old logo and make that the header."}
+{"heard": "I trust Sarah, I mean she is always on time.", "pasted": "I trust Sarah, I mean she is always on time."}
+{"heard": "We planned for 20 people, actually 25 showed up.", "pasted": "We planned for 20 people, actually 25 showed up."}
+{"heard": "We planned for 20 people. Actually, 25 showed up", "pasted": "We planned for 20 people. Actually, 25 showed up"}
+{"heard": "Meet at 3, no wait, 4, no wait, 5.", "pasted": "Meet at 5."}
+{"heard": "Book it for Tuesday. No wait, Wednesday. Thanks, Sam.", "pasted": "Book it for Wednesday. Thanks, Sam."}
+{"heard": "Hi Sam. Meet at 3. No wait. 4. See you.", "pasted": "Hi Sam. Meet at 4. See you."}
+{"heard": "Send it to John. No, to Jane.", "pasted": "Send it to Jane."}
+{"heard": "Send it to John, no, to Jane.", "pasted": "Send it to Jane."}
+{"heard": "I'll take the train. No, the bus.", "pasted": "I'll take the bus."}
+{"heard": "Meet at 3 p.m. No, 4 pm.", "pasted": "Meet at 4 pm."}
+{"heard": "We could go on Monday. No, Tuesday is better.", "pasted": "We could go on Monday. No, Tuesday is better."}
+{"heard": "I'll take the train. No, the bus wins.", "pasted": "I'll take the train. No, the bus wins."}
+{"heard": "No, thanks, I'm full.", "pasted": "No, thanks, I'm full."}
+{"heard": "Is it ready? No, it is not.", "pasted": "Is it ready? No, it is not."}
+{"heard": "I asked him to stay. No, he said, he had to go home now.", "pasted": "I asked him to stay. No, he said, he had to go home now."}
+{"heard": "Please, no, wait for me at the door.", "pasted": "Please, no, wait for me at the door."}
+{"heard": "We tried the old plan. No, it did not work.", "pasted": "We tried the old plan. No, it did not work."}
+{"heard": "The budget is $500. Scratch that. The budget is $700.", "pasted": "The budget is $700."}
+{"heard": "Thanks, Sam. I'll be late. Scratch that.", "pasted": "Thanks, Sam."}
+{"heard": "I'll bring the cake, scratch that, the pie.", "pasted": "I'll bring the pie."}
+{"heard": "It should should be able to reconstruct the sentence.", "pasted": "It should be able to reconstruct the sentence."}
+{"heard": "Please change the, uh, change the default branch to main.", "pasted": "Please change the default branch to main."}
+{"heard": "I want you to… um… I want you to review the implementation.", "pasted": "I want you to review the implementation."}
+{"heard": "Or if there is an or if there is a faster model, suggest it to me.", "pasted": "Or if there is a faster model, suggest it to me."}
+{"heard": "Can you check the? Check the settings page on mobile?", "pasted": "Can you check the settings page on mobile?"}
+{"heard": "We should should run git diff -- src && git status.", "pasted": "We should run git diff -- src && git status."}
+{"heard": "Can you check the. The failing tests?", "pasted": "Can you check the failing tests?"}
+{"heard": "Please check the, ah, the pull request.", "pasted": "Please check the pull request."}
+{"heard": "It should. Should be able to do that.", "pasted": "It should be able to do that."}
+{"heard": "We need to… Update the tests.", "pasted": "We need to update the tests."}
+{"heard": "Please update the. Failing tests.", "pasted": "Please update the failing tests."}
+{"heard": "Set the timeout to 5. Actually, 15 seconds.", "pasted": "Set the timeout to 15 seconds."}
+{"heard": "Change it to five... actually, fifteen seconds.", "pasted": "Change it to fifteen seconds."}
+{"heard": "I really, really need this.", "pasted": "I really, really need this."}
+{"heard": "I think that that is right.", "pasted": "I think that that is right."}
+{"heard": "Go go go!", "pasted": "Go go go!"}
+{"heard": "Let's go. Let's go home.", "pasted": "Let's go. Let's go home."}
+{"heard": "We should. We should?", "pasted": "We should. We should?"}
+{"heard": "Do not delete it. Do not delete it.", "pasted": "Do not delete it. Do not delete it."}
+{"heard": "I need two two-factor codes.", "pasted": "I need two two-factor codes."}
+{"heard": "Use -i -i and --no-verify.", "pasted": "Use -i -i and --no-verify."}
+{"heard": "Pass --to --to and a.b a.b.", "pasted": "Pass --to --to and a.b a.b."}
+{"heard": "Print `the` `the`.", "pasted": "Print `the` `the`."}
+{"heard": "Type the word the or a.", "pasted": "Type the word the or a."}
+{"heard": "Please keep the old or the new API.", "pasted": "Please keep the old or the new API."}
+{"heard": "Use option A. The other one is slow.", "pasted": "Use option A. The other one is slow."}
+{"heard": "Send the report to Sam. Actually, 15 seconds.", "pasted": "Send the report to Sam. Actually, 15 seconds."}
+{"heard": "Use --um and --er.", "pasted": "Use --um and --er."}
+{"heard": "Read the OR operator.", "pasted": "Read the OR operator."}
+{"heard": "Should we? Should we tell them?", "pasted": "Should we? Should we tell them?"}
+{"heard": "We need to re-enter the start-up code.", "pasted": "We need to re-enter the start-up code."}
+{"heard": "Set --no-no-verify and use a-b-c.", "pasted": "Set --no-no-verify and use a-b-c."}
+{"heard": "Explain how to re-re-create an account.", "pasted": "Explain how to re-re-create an account."}
+{"heard": "Do you know what we need? We need a break.", "pasted": "Do you know what we need? We need a break."}
+{"heard": "Set the API key. Then restart.", "pasted": "Set the API key. Then restart."}
+{"heard": "The first ticket is A. The second ticket is B.", "pasted": "The first ticket is A. The second ticket is B."}
+{"heard": "Um, I think we should, uh, ship it on Friday.", "pasted": "I think we should ship it on Friday."}
+{"heard": "So um we are done.", "pasted": "So we are done."}
+{"heard": "Yes, um, I agree.", "pasted": "Yes, I agree."}
+{"heard": "I I think the the report is ready.", "pasted": "I think the report is ready."}
+{"heard": "The the plan works.", "pasted": "The plan works."}
+{"heard": "Thanks. New line", "pasted": "Thanks.\n"}
+{"heard": "Thanks for the report, new line, see you soon.", "pasted": "Thanks for the report.\nSee you soon."}
+{"heard": "Meet at 3, no wait, 4, new line, bring cake.", "pasted": "Meet at 4.\nBring cake."}
+{"heard": "I mean it, this is the best plan.", "pasted": "I mean it, this is the best plan."}
+{"heard": "We are launching a new line of products.", "pasted": "We are launching a new line of products."}
+{"heard": "Delete that file from the server.", "pasted": "Delete that file from the server."}
+{"heard": "Select the old logo, delete that, then upload the new one.", "pasted": "Select the old logo, delete that, then upload the new one."}
+{"heard": "It still hurts. Scratch that itch for me.", "pasted": "It still hurts. Scratch that itch for me."}
+{"heard": "I was about to leave. Oh, no wait, I forgot my keys.", "pasted": "I was about to leave. Oh, no wait, I forgot my keys."}
+{"heard": "I was about to leave, oh, no wait, I forgot my keys.", "pasted": "I was about to leave, oh, no wait, I forgot my keys."}
+{"heard": "No wait, it is fine.", "pasted": "No wait, it is fine."}
+{"heard": "There is no weight limit.", "pasted": "There is no weight limit."}
+{"heard": "Actually, no one came.", "pasted": "Actually, no one came."}
+{"heard": "I think that that is fine.", "pasted": "I think that that is fine."}
+{"heard": "She had had enough.", "pasted": "She had had enough."}
+{"heard": "Very very good.", "pasted": "Very very good."}
+{"heard": "to-do list. Call Sarah. Send the report. Book the flights.", "pasted": "- [ ] Call Sarah\n- [ ] Send the report\n- [ ] Book the flights"}
+{"heard": "to-do list, call Sarah, send the report, book the flights.", "pasted": "- [ ] Call Sarah\n- [ ] Send the report\n- [ ] Book the flights"}
+{"heard": "Bullet points, milk, eggs, bread,", "pasted": "- Milk\n- Eggs\n- Bread"}
+{"heard": "Numbered list. Wake up early, go for a run, make breakfast.", "pasted": "1. Wake up early\n2. Go for a run\n3. Make breakfast"}
+{"heard": "Shopping list, milk, eggs, and bread.", "pasted": "- Milk\n- Eggs\n- Bread"}
+{"heard": "Checklist. Pack the charger. Pack the passport. Lock the door.", "pasted": "- [ ] Pack the charger\n- [ ] Pack the passport\n- [ ] Lock the door"}
+{"heard": "Number 1, eggs. Number 2, milk. Number 3, bread.", "pasted": "1. Eggs\n2. Milk\n3. Bread"}
+{"heard": "Number 1 eggs. Number 2 milk.", "pasted": "1. Eggs\n2. Milk"}
+{"heard": "Number 1 eggs Number 2 milk Number 3 bread", "pasted": "1. Eggs\n2. Milk\n3. Bread"}
+{"heard": "Number 1, Eggs Number 2, Milk", "pasted": "1. Eggs\n2. Milk"}
+{"heard": "First, call Sarah. Second, send the report. Third, book the flights.", "pasted": "1. Call Sarah\n2. Send the report\n3. Book the flights"}
+{"heard": "First call Sarah, second send the report, and finally book the flights.", "pasted": "1. Call Sarah\n2. Send the report\n3. Book the flights"}
+{"heard": "Step 1. Mix the flour. Step 2. Add the eggs. Step 3. Bake for 10 minutes.", "pasted": "1. Mix the flour\n2. Add the eggs\n3. Bake for 10 minutes"}
+{"heard": "Step one, mix. Step two, bake.", "pasted": "1. Mix\n2. Bake"}
+{"heard": "To-do list. First, call Sarah, Sam, and Lee. Second, book the flights.", "pasted": "- [ ] Call Sarah, Sam, and Lee\n- [ ] Book the flights"}
+{"heard": "Today's checklist: pack the charger, lock the door.", "pasted": "Today's checklist:\n- [ ] Pack the charger\n- [ ] Lock the door"}
+{"heard": "Thanks for the update. Bullet points, milk, eggs.", "pasted": "Thanks for the update.\n- Milk\n- Eggs"}
+{"heard": "To-do list. Is the room free? Ask Sam!", "pasted": "- [ ] Is the room free?\n- [ ] Ask Sam!"}
+{"heard": "Bullet points, iPhone, eBay.", "pasted": "- iPhone\n- eBay"}
+{"heard": "قائمة مهام. اتصل بسارة. أرسل التقرير. أحجز الرحلة.", "pasted": "- [ ] اتصل بسارة\n- [ ] أرسل التقرير\n- [ ] أحجز الرحلة"}
+{"heard": "قائمة مرقمة. استيقظ مبكرا. أذهب للجري. حضر الفطور.", "pasted": "1. استيقظ مبكرا\n2. أذهب للجري\n3. حضر الفطور"}
+{"heard": "أولاً ، اتصل بسارة. ثانيًا ، أرسل التقرير. ثالثًا ، أحجز الرحلة.", "pasted": "1. اتصل بسارة\n2. أرسل التقرير\n3. أحجز الرحلة"}
+{"heard": "Bullet points are not always the best way to explain an idea.", "pasted": "Bullet points are not always the best way to explain an idea."}
+{"heard": "First, I went home, and then I went to bed.", "pasted": "First, I went home, and then I went to bed."}
+{"heard": "We updated the to-do list. Call me when you can.", "pasted": "We updated the to-do list. Call me when you can."}
+{"heard": "Here is the checklist. Let me know what you think.", "pasted": "Here is the checklist. Let me know what you think."}
+{"heard": "Room number 1 is big and room number 2 is small.", "pasted": "Room number 1 is big and room number 2 is small."}
+{"heard": "First Avenue and Second Avenue are closed.", "pasted": "First Avenue and Second Avenue are closed."}
+{"heard": "Hold on a second, first I need coffee.", "pasted": "Hold on a second, first I need coffee."}
+{"heard": "To-do list.", "pasted": "To-do list."}
+{"heard": "Second, third, and fourth place all went home.", "pasted": "Second, third, and fourth place all went home."}
+{"heard": "Finally, first, we left.", "pasted": "Finally, first, we left."}
+{"heard": "Number 1. Number 2.", "pasted": "Number 1. Number 2."}
+{"heard": "Check my vim keybindings.", "pasted": "Check my vim keybindings."}
+{"heard": "Start Neo Vim, please.", "screen": "Neovim", "pasted": "Start Neovim, please."}
+{"heard": "Start NeoVim, please.", "screen": "Neovim", "pasted": "Start Neovim, please."}
+{"heard": "Open Post man.", "screen": "Launch Postman", "pasted": "Open Postman."}
+{"heard": "Try Data dog.", "screen": "Connect Datadog", "pasted": "Try Datadog."}
+{"heard": "Tell Cloud Code to run the tests.", "pasted": "Tell Claude Code to run the tests."}
+{"heard": "Please open Cloud Code.", "screen": "Claude Code — ~/Projects/sawt", "pasted": "Please open Claude Code."}
+{"heard": "Compare Cloud Code and Codex.", "screen": "Coding agents", "pasted": "Compare Claude Code and Codex."}
+{"heard": "Deploy the cloud code to AWS.", "screen": "Claude Code — coding assistant", "pasted": "Deploy the cloud code to AWS."}
+{"heard": "Our cloud code runs on Amazon Web Services.", "screen": "Claude Code — coding assistant", "pasted": "Our cloud code runs on Amazon Web Services."}
+{"heard": "Update the cloud code for Azure.", "screen": "Claude Code — coding assistant", "pasted": "Update the cloud code for Azure."}
+{"heard": "Google Cloud Code", "screen": "Claude Code — coding assistant", "pasted": "Google Cloud Code"}
+{"heard": "Cloud code for infrastructure.", "screen": "Claude Code — coding assistant", "pasted": "Cloud code for infrastructure."}
+{"heard": "Keep this in the cloud.", "screen": "Claude Code — coding assistant", "pasted": "Keep this in the cloud."}
+{"heard": "Cloud, code and data.", "screen": "Claude Code — coding assistant", "pasted": "Cloud, code and data."}
+{"heard": "Type `cloud code` here.", "screen": "Claude Code — coding assistant", "pasted": "Type `cloud code` here."}
+{"heard": "How is the cloud code deployed?", "screen": "Claude Code — coding assistant", "pasted": "How is the cloud code deployed?"}
+{"heard": "I plan to read PLAN.md", "screen": "ahmed@mac ~/Projects/sawt (main) $ claude\n> Read PLAN.md and fix the useState hook in src/App.tsx\n⏺ Reading PLAN.md…\n  The GitHub action posts JSON to the webhook.\n  Run cargo test in ~/Projects/sawt/core before pushing to GitHub.", "pasted": "I plan to read PLAN.md"}
+{"heard": "Do not deploy.", "screen": "doNotDeploy()", "pasted": "Do not deploy."}
+{"heard": "Keep use state v1 and --jason.", "screen": "Refactor useStateV2 and update JSON.", "pasted": "Keep use state v1 and --jason."}
+{"heard": "Check get user by ID in read me dot md.", "screen": "export function getUserById()\nREADME.md\nuser_id", "pasted": "Check getUserById in README.md."}
+{"heard": "Please get user by name.", "screen": "export function getUserById()\nREADME.md\nuser_id", "pasted": "Please get user by name."}
+{"heard": "Read me a story.", "screen": "export function getUserById()\nREADME.md\nuser_id", "pasted": "Read me a story."}
+{"heard": "Ask Jason to send the report.", "screen": "ahmed@mac ~/Projects/sawt (main) $ claude\n> Read PLAN.md and fix the useState hook in src/App.tsx\n⏺ Reading PLAN.md…\n  The GitHub action posts JSON to the webhook.\n  Run cargo test in ~/Projects/sawt/core before pushing to GitHub.", "pasted": "Ask Jason to send the report."}
+{"heard": "Check the Jason payload in the response.", "screen": "ahmed@mac ~/Projects/sawt (main) $ claude\n> Read PLAN.md and fix the useState hook in src/App.tsx\n⏺ Reading PLAN.md…\n  The GitHub action posts JSON to the webhook.\n  Run cargo test in ~/Projects/sawt/core before pushing to GitHub.", "pasted": "Check the JSON payload in the response."}
+{"heard": "Jason will call you after lunch.", "screen": "JSON sendThatToMe() ~/Projects/sawt", "pasted": "Jason will call you after lunch."}
+{"heard": "I spoke to Jason about the release.", "screen": "JSON sendThatToMe() ~/Projects/sawt", "pasted": "I spoke to Jason about the release."}
+{"heard": "Can you send that to me today?", "screen": "JSON sendThatToMe() ~/Projects/sawt", "pasted": "Can you send that to me today?"}
+{"heard": "Add some salt to the soup.", "screen": "JSON sendThatToMe() ~/Projects/sawt", "pasted": "Add some salt to the soup."}
+{"heard": "Do we have enough salt for dinner?", "screen": "JSON sendThatToMe() ~/Projects/sawt", "pasted": "Do we have enough salt for dinner?"}
+{"heard": "Clear the cash.", "screen": "cash or cache", "pasted": "Clear the cash."}
+{"heard": "Can we meet for brunch?", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "Can we meet for brunch?"}
+{"heard": "We should buy meat tomorrow.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "We should buy meat tomorrow."}
+{"heard": "I paid in cash for the server.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "I paid in cash for the server."}
+{"heard": "Please clear the --cash flag.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "Please clear the --cash flag."}
+{"heard": "I want the web, hook and cable.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "I want the web, hook and cable."}
+{"heard": "Hang the wet hook by the door.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "Hang the wet hook by the door."}
+{"heard": "We found a middle way.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "We found a middle way."}
+{"heard": "This is the authentication middle, way over there.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "This is the authentication middle, way over there."}
+{"heard": "He bought a new fishing pole.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "He bought a new fishing pole."}
+{"heard": "Update the auth middleway.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "Update the auth middleware."}
+{"heard": "Fix the wet hook and keep the payment retry logic unchanged.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "Fix the webhook and keep the payment retry logic unchanged."}
+{"heard": "Please fix the web hook.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "Please fix the webhook."}
+{"heard": "I got an error message.", "screen": "LoadingIndicator.tsx, ErrorMessage.tsx, ShippingAddress.swift", "pasted": "I got an error message."}
+{"heard": "Can you send a shipping address?", "screen": "LoadingIndicator.tsx, ErrorMessage.tsx, ShippingAddress.swift", "pasted": "Can you send a shipping address?"}
+{"heard": "سأمر عليك غدا وبعد غد إن لزم الأمر.", "pasted": "سأمر عليك غدا وبعد غد إن لزم الأمر."}
+{"heard": "لا يوم الجمعة ولا يوم السبت يناسبني، جرب الأحد.", "pasted": "لا يوم الجمعة ولا يوم السبت يناسبني، جرب الأحد."}
+{"heard": "بلغ الفريق أن النسخة التجريبية ستطلق في مارس، لا لا، في أبريل.", "pasted": "بلغ الفريق أن النسخة التجريبية ستطلق في أبريل."}
+{"heard": "يؤسفنا إبلاغكم بأن الرحلة المتجهة إلى عمان قد تأجلت إلى الساعة السابعة، عفوا، إلى الساعة التاسعة مساء، وسنوفر للمسافرين وجبة خفيفة في صالة الانتظار، ونشكر لكم سعة صدركم.", "pasted": "يؤسفنا إبلاغكم بأن الرحلة المتجهة إلى عمان قد تأجلت إلى الساعة التاسعة مساء، وسنوفر للمسافرين وجبة خفيفة في صالة الانتظار، ونشكر لكم سعة صدركم."}
+{"heard": "يا هلا أبو ناصر، سطر جديد، الاستراحة محجوزة لنا ليلة الخميس، سطر جديد، جيب معك الفحم.", "pasted": "يا هلا أبو ناصر،\nالاستراحة محجوزة لنا ليلة الخميس.\nجيب معك الفحم."}
+{"heard": "رقمهم الأول التسجيل في الموقع الثاني رفع المستندات الثالث دفع الرسوم، الرابع انتظار رسالة التأكيد الحضور إلى المركز في الموعد المحدد ومعك الأصول.", "pasted": "1. التسجيل في الموقع\n2. رفع المستندات\n3. دفع الرسوم\n4. انتظار رسالة التأكيد\n5. الحضور إلى المركز في الموعد المحدد ومعك الأصول"}
+{"heard": "اطلب عشرين كرسيا للقاعة الكبرى وتأكد من وصولها قبل الحفل عفوا ثلاثين كرسيا وليس عشرين.", "pasted": "اطلب ثلاثين كرسيا للقاعة الكبرى وتأكد من وصولها قبل الحفل."}
+{"heard": "موعد السيارة في الوكالة يوم الأحد الساعة تسع، آه صح، الثلاثا مب الأحد.", "pasted": "موعد السيارة في الوكالة يوم الثلاثا الساعة تسع."}
+{"heard": "الباقة اللي اشتركت فيها خلصت، خلصت في أسبوع.", "pasted": "الباقة اللي اشتركت فيها خلصت في أسبوع."}
+{"heard": "الملف اللي الملف اللي اسمه package dot Jason فيه فيه نسختين من نفس المكتبة.", "pasted": "الملف اللي اسمه package.json فيه نسختين من نفس المكتبة."}
+{"heard": "أرفقت لكم كشف الحضور لشهر نوفمبر يوجد موظفان لم يسجلا خروجهما في عدة أيام الرجاء مراجعة ذلك معهما قبل إعداد الرواتب.", "pasted": "أرفقت لكم كشف الحضور لشهر نوفمبر. يوجد موظفان لم يسجلا خروجهما في عدة أيام. الرجاء مراجعة ذلك معهما قبل إعداد الرواتب."}
+{"heard": "Bevor ich es wieder vergesse und du dich am Ende wunderst, warum ich nachmittags nicht erreichbar bin. Der Termin beim Zahnarzt ist um zehn Uhr, ich habe ihn schon eingetragen. Elf, nicht zehn.", "pasted": "Bevor ich es wieder vergesse und du dich am Ende wunderst, warum ich nachmittags nicht erreichbar bin. Der Termin beim Zahnarzt ist um elf Uhr, ich habe ihn schon eingetragen."}
+{"heard": "Μαμά, μην ανησυχείς που δεν σήκωνα το τηλέφωνο, ήμουν στο τρένο χωρίς σήμα. Έφτασα καλά στη Θεσσαλονίκη. Ο καιρός είναι χάλια. Όχι, σβήσε αυτό το τελευταίο.", "pasted": "Μαμά, μην ανησυχείς που δεν σήκωνα το τηλέφωνο, ήμουν στο τρένο χωρίς σήμα. Έφτασα καλά στη Θεσσαλονίκη."}
+{"heard": "Αγαπητή Ελένη, νέα γραμμή σε ευχαριστώ για την πρόσκληση. Νέα παράγραφος Με εκτίμηση, νέα γραμμή Δημήτρης.", "pasted": "Αγαπητή Ελένη,\nσε ευχαριστώ για την πρόσκληση.\n\nΜε εκτίμηση,\nΔημήτρης"}
+{"heard": "I'll believe it when i see it, because the last two times they promised a pay rise we got a fruit basket and a very long email.", "pasted": "I'll believe it when I see it, because the last two times they promised a pay rise we got a fruit basket and a very long email."}
+{"heard": "Snap a shot of the meter before you leave so we have proof of the reading.", "screen": "cron.d/backup\nsnapshot.sh\nrestic prune weekly\nMAILTO=ops\nnext run scheduled tonight, logs rotated daily", "pasted": "Snap a shot of the meter before you leave so we have proof of the reading."}
+{"heard": "The second half was much better than the first, mostly because they finally took the goalkeeper off and even my father stayed awake for it.", "pasted": "The second half was much better than the first, mostly because they finally took the goalkeeper off and even my father stayed awake for it."}
+{"heard": "The last step on that ladder is loose, so stop at the second from the top.", "pasted": "The last step on that ladder is loose, so stop at the second from the top."}
+{"heard": "The bug is in the login page. Actually, take that out. The bug is in the password reset flow, and only on Safari. The customer who reported it has already tried clearing the cache, so please don't suggest that to them again.", "pasted": "The bug is in the password reset flow, and only on Safari. The customer who reported it has already tried clearing the cache, so please don't suggest that to them again."}
+{"heard": "Set the timeout to thirty seconds. Actually no, undo that. Keep the timeout as it is and log how long each request takes.", "pasted": "Keep the timeout as it is and log how long each request takes."}
+{"heard": "Set up a canary in istio with five percent traffic. And page me if anything looks off. Scratch the paging, I'll be watching anyway.", "pasted": "Set up a canary in Istio with five percent traffic. I'll be watching anyway."}
+{"heard": "First step take the cushions off next step hoover down the the sides last step keep any coins you find.", "pasted": "1. Take the cushions off\n2. Hoover down the sides\n3. Keep any coins you find"}
+{"heard": "To-dos update the read me dot M D so the setup steps match what we actually do delete the old feature flag and the the code behind it and ask Ines whether we still need the cron job that emails the weekly report.", "pasted": "- [ ] Update the README.md so the setup steps match what we actually do\n- [ ] Delete the old feature flag and the code behind it\n- [ ] Ask Ines whether we still need the cron job that emails the weekly report"}
+{"heard": "Good morning Mr Silva new paragraph er the replacement part has arrived and we can fit it on Thursday if that suits new paragraph kind regards new line Anvil Motors.", "pasted": "Good morning Mr Silva,\n\nThe replacement part has arrived and we can fit it on Thursday if that suits.\n\nKind regards,\nAnvil Motors"}
+{"heard": "I've been through the logs from last night and the pattern is pretty clear now. New paragraph. Every failure comes right after the cron job rotates the token, so the worker is holding on to a stale one.", "pasted": "I've been through the logs from last night and the pattern is pretty clear now.\n\nEvery failure comes right after the cron job rotates the token, so the worker is holding on to a stale one."}
+{"heard": "Version two is frozen. Next paragraph. All new features go to the main branch from today.", "pasted": "Version two is frozen.\n\nAll new features go to the main branch from today."}
+{"heard": "Hi, me again about the training budget. I'd like to go to the conference in Lisbon, it's three days and the early ticket is, um, is four hundred euros. Flights are cheap if we book this week. I'd write up the useful talks for the team afterwards. If the budget's gone I understand, but could you, could you let me know either way, because the early price ends on the thirtieth. No, the twentieth.", "pasted": "Hi, me again about the training budget. I'd like to go to the conference in Lisbon, it's three days and the early ticket is four hundred euros. Flights are cheap if we book this week. I'd write up the useful talks for the team afterwards. If the budget's gone I understand, but could you let me know either way, because the early price ends on the twentieth."}
+{"heard": "Can you bump React in the dashboard package? React Router, I meant.", "pasted": "Can you bump React Router in the dashboard package?"}
+{"heard": "Take the second exit at the roundabout and then it's on your left. Third exit not the second.", "pasted": "Take the third exit at the roundabout and then it's on your left."}
+{"heard": "I've put the lasagne in the freezer with a label on it for you. The fridge sorry not the freezer.", "pasted": "I've put the lasagne in the fridge with a label on it for you."}
+{"heard": "My mate Declan says he can give us a hand moving the piano on Saturday as long as we feed him and have him home before the rugby. Before the cricket, rather.", "pasted": "My mate Declan says he can give us a hand moving the piano on Saturday as long as we feed him and have him home before the cricket."}
+{"heard": "I can lend you my drill if you bring it back by Sunday, my ladder i mean.", "pasted": "I can lend you my ladder if you bring it back by Sunday."}
+{"heard": "Open checkout dot speck dot T S and remove the hard coded waits.", "screen": "Coding agent\nReading AGENTS.md\nRunning: npx playwright test --project=chromium\n3 flaky tests found in checkout.spec.ts", "pasted": "Open checkout.spec.ts and remove the hard coded waits."}
+{"heard": "Ask Reverend Kerris Merrick if the children can bring tins on Sunday.", "screen": "Parish magazine\nThe Reverend Cerys Meyrick will lead the harvest service at Capel Bethesda.\nCoffee mornings resume in the side room", "pasted": "Ask Reverend Cerys Meyrick if the children can bring tins on Sunday."}
+{"heard": "Add a health check for val key so the API waits for it.", "screen": "docker-compose.yml\nservices:\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n  proxy:\n    image: caddy:2", "pasted": "Add a health check for valkey so the API waits for it."}
+{"heard": "Ah the reason the reason the numbers differ is that snowflake stores those timestamps without a time zone while the dashboard assumes everything is U T C.", "pasted": "The reason the numbers differ is that Snowflake stores those timestamps without a time zone while the dashboard assumes everything is UTC."}
+{"heard": "Done it's in the shared folder.", "pasted": "Done. It's in the shared folder."}
+{"heard": "I updated the docs can you skim them shout if anything's confusing.", "pasted": "I updated the docs. Can you skim them? Shout if anything's confusing."}
+{"heard": "Nobody runs the my gration until the rollback plan is written down.", "screen": "Release checklist\n[x] tag version\n[ ] run migration on replica\n[ ] rollback plan written\n[ ] announce in channel", "pasted": "Nobody runs the migration until the rollback plan is written down."}
+{"heard": "Run the demon in the foreground so we can see why it dies.", "screen": "$ systemctl status print-bridge\n  Loaded: loaded\n  Active: failed\nThe daemon exited with code 1 after reading config.ini", "pasted": "Run the daemon in the foreground so we can see why it dies."}
+{"heard": "Lista de la compra arroz, garbanzos, pimentón y dos cebollas.", "pasted": "- Arroz\n- Garbanzos\n- Pimentón\n- Dos cebollas"}
+{"heard": "Pide dos pizzas grandes para la cena del equipo de esta noche, que al final se apuntan los de contabilidad y también los chicos nuevos del almacén, no, espera, cinco.", "pasted": "Pide cinco pizzas grandes para la cena del equipo de esta noche, que al final se apuntan los de contabilidad y también los chicos nuevos del almacén."}
+{"heard": "Kak, mau kasih kabar karena tadi kakak tanya terus soal kiriman yang dari Surabaya. Paketnya sudah sampai, terima kasih ya. Kurirnya agak jutek. Eh, yang terakhir itu hapus aja.", "pasted": "Kak, mau kasih kabar karena tadi kakak tanya terus soal kiriman yang dari Surabaya. Paketnya sudah sampai, terima kasih ya."}
+{"heard": "Halo Kak Dewi, paragraf baru, pesanan kakak sudah kami proses. Baris baru, resinya menyusul besok. Paragraf baru, salam hangat.", "pasted": "Halo Kak Dewi,\n\npesanan kakak sudah kami proses.\nResinya menyusul besok.\n\nSalam hangat"}
+{"heard": "Beliin ayam goreng dua potong buat makan malam ya. Ikan, bukan ayam.", "pasted": "Beliin ikan goreng dua potong buat makan malam ya."}
+{"heard": "Nee joh, dat was niet erg, ik heb er eigenlijk heel erg om gelachen.", "pasted": "Nee joh, dat was niet erg, ik heb er eigenlijk heel erg om gelachen."}
+{"heard": "Actiepunten, offerte nakijken, zaal reserveren, uitnodigingen versturen.", "pasted": "- [ ] Offerte nakijken\n- [ ] Zaal reserveren\n- [ ] Uitnodigingen versturen"}
+{"heard": "Já paguei a conta da luz. A da água fica para ti. Não, esquece essa parte. Até logo.", "pasted": "Já paguei a conta da luz. Até logo."}
+{"heard": "Prima dată când am urcat pe Omu a plouat încontinuu și tot am zis că mă întorc în fiecare vară.", "pasted": "Prima dată când am urcat pe Omu a plouat încontinuu și tot am zis că mă întorc în fiecare vară."}
+{"heard": "Nu marți, ci miercuri se ridică gunoiul la noi.", "pasted": "Nu marți, ci miercuri se ridică gunoiul la noi."}
+{"heard": "Dacă ajungi acasă înaintea mea și nu mai are loc pe hol din cauza cutiilor de la mutare, te rog să duci bicicleta în balcon, ba nu, în boxă.", "pasted": "Dacă ajungi acasă înaintea mea și nu mai are loc pe hol din cauza cutiilor de la mutare, te rog să duci bicicleta în boxă."}
+{"heard": "Ăăă voiam voiam să te întreb ceva.", "pasted": "Voiam să te întreb ceva."}
+{"heard": "Pappa, diskmaskinen har, ehm, har slutat fungera igen, det det står vatten i botten och den bara blinkar, så jag undrar om du, öh, om du kan komma och titta på den i helgen.", "pasted": "Pappa, diskmaskinen har slutat fungera igen, det står vatten i botten och den bara blinkar, så jag undrar om du kan komma och titta på den i helgen."}
+{"heard": "Toplantı salı günü yok, çarşamba günü saat onda.", "pasted": "Toplantı çarşamba günü saat onda."}
+{"heard": "Lần đầu tiên ra Hà Nội, tôi đi lạc cả buổi chiều mà lại tìm được quán phở ngon nhất đời mình.", "pasted": "Lần đầu tiên ra Hà Nội, tôi đi lạc cả buổi chiều mà lại tìm được quán phở ngon nhất đời mình."}
+{"heard": "Không phải thứ bảy mà chủ nhật mới cúp điện, tổ trưởng vừa thông báo xong.", "pasted": "Không phải thứ bảy mà chủ nhật mới cúp điện, tổ trưởng vừa thông báo xong."}
+{"heard": "Em gửi hợp đồng cho chị Lan nhầm cho chị Hương trước giờ trưa.", "pasted": "Em gửi hợp đồng cho chị Hương trước giờ trưa."}
+{"heard": "Hide the sidebar on small screens. Show a button, people get lost without it.", "pasted": "Hide the sidebar on small screens. Show a button, people get lost without it."}
+{"heard": "Line 40, rename the variable. Line 52, remove the comment. Line 80, add a check.", "pasted": "Line 40, rename the variable. Line 52, remove the comment. Line 80, add a check."}
+{"heard": "Hide the footer. Show the search field, people get lost without it.", "pasted": "Hide the footer. Show the search field, people get lost without it."}
+{"heard": "To do this, run the script in the root folder.", "pasted": "To do this, run the script in the root folder."}
+{"heard": "Page three, fix the title. Page seven, drop the table.", "pasted": "Page three, fix the title. Page seven, drop the table."}
+{"heard": "Pin the message in the channel. Unpin the old one, nobody needs it.", "pasted": "Pin the message in the channel. Unpin the old one, nobody needs it."}
+{"heard": "Number one, buy milk. Number two.", "pasted": "Number one, buy milk. Number two."}
+{"heard": "Let's meet at 3pm tomorrow. No wait, 4pm.", "pasted": "Let's meet at 4pm tomorrow."}
+{"heard": "Ask Sam for the numbers. Actually, never mind.", "pasted": "Ask Sam for the numbers. Actually, never mind."}
+{"heard": "We could go on Monday if you like. No, Tuesday is better.", "pasted": "We could go on Monday if you like. No, Tuesday is better."}
+{"heard": "I can do Tuesday. Scratch that. Wednesday works.", "pasted": "Wednesday works."}
+{"heard": "The dictionary says the. The next entry says a.", "pasted": "The dictionary says the. The next entry says a."}
+{"heard": "Hi Sam, new paragraph. Thanks for the report. New line. See you soon.", "pasted": "Hi Sam,\n\nThanks for the report.\nSee you soon."}
+{"heard": "You can't go. No, I mean it.", "pasted": "You can't go. No, I mean it."}
+{"heard": "نقاط ، حليب ، بيض ، خبز", "pasted": "- حليب\n- بيض\n- خبز"}
+{"heard": "Thanks for the update. Bullet points, please.", "pasted": "Thanks for the update. Bullet points, please."}
+{"heard": "Ask cloud code for help.", "screen": "Terminal", "pasted": "Ask Claude Code for help."}
+{"heard": "Switch to claud code.", "screen": "Anthropic • Claude", "pasted": "Switch to Claude Code."}
+{"heard": "Use Claude code to fix it.", "pasted": "Use Claude Code to fix it."}
+{"heard": "Open cloud code.", "screen": "$ claude", "pasted": "Open Claude Code."}
+{"heard": "Use cloud code to debug this.", "pasted": "Use Claude Code to debug this."}
+{"heard": "Ask Cloud Code to help.", "screen": "Deploy our cloud code", "pasted": "Ask Claude Code to help."}
+{"heard": "Spell C L O U D code.", "screen": "Claude Code — coding assistant", "pasted": "Spell C L O U D code."}
+{"heard": "Open app dot tee ess ex.", "screen": "src/App.ts", "pasted": "Open app dot tee ess ex."}
+{"heard": "Message Jason about the jason.", "screen": "ahmed@mac ~/Projects/sawt (main) $ claude\n> Read PLAN.md and fix the useState hook in src/App.tsx\n⏺ Reading PLAN.md…\n  The GitHub action posts JSON to the webhook.\n  Run cargo test in ~/Projects/sawt/core before pushing to GitHub.", "pasted": "Message Jason about the JSON."}
+{"heard": "Refactor the authentication middle way.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "Refactor the authentication middleware."}
+{"heard": "Can you, uh, can you look at the login page again? The button is, it's kind of off center on mobile.", "pasted": "Can you look at the login page again? The button is kind of off center on mobile."}
+{"heard": "So I was thinking we could maybe move the settings into the sidebar, or no, actually, leave them where they are but make the icon bigger.", "pasted": "So I was thinking we could maybe move the settings into the sidebar, or no, actually, leave them where they are but make the icon bigger."}
+{"heard": "The build is failing on CI but it works on my machine. I think it's the Node version. No wait, it's the lockfile, the lockfile is out of date.", "pasted": "The build is failing on CI but it works on my machine. I think it's the lockfile, the lockfile is out of date."}
+{"heard": "Add a dark mode toggle to the header, and make sure it, make sure it remembers the choice after a reload.", "pasted": "Add a dark mode toggle to the header, and make sure it remembers the choice after a reload."}
+{"heard": "Let's rename this function to get user, get active user, and update all the callers.", "pasted": "Let's rename this function to get active user, and update all the callers."}
+{"heard": "I want three buttons, save, cancel, and delete. Actually no delete, just save and cancel.", "pasted": "I want three buttons, just save and cancel."}
+{"heard": "Send the report to Karim by Thursday, sorry, not Karim, to Nadia, she's covering for him this week.", "pasted": "Send the report to Nadia by Thursday, she's covering for him this week."}
+{"heard": "We need to support Safari 17 and up, um, and Firefox, but I don't care about Edge right now.", "pasted": "We need to support Safari 17 and up, and Firefox, but I don't care about Edge right now."}
+{"heard": "Okay so the thing is the thing is we don't have enough time to do both so let's just do the export first and then we'll see.", "pasted": "Okay so the thing is we don't have enough time to do both so let's just do the export first and then we'll see."}
+{"heard": "What I mean is, I don't want the modal to close when you click outside.", "pasted": "What I mean is, I don't want the modal to close when you click outside."}
+{"heard": "Hey Tom, thanks for the quick turnaround. The numbers look good. One question though, why did churn go up in March? I would have expected it to go down after the price change.", "pasted": "Hey Tom, thanks for the quick turnaround. The numbers look good. One question though, why did churn go up in March? I would have expected it to go down after the price change."}
+{"heard": "The function takes two arguments, a string and a number, no, two strings, and returns a boolean.", "pasted": "The function takes two arguments, a string and a number, no, two strings, and returns a boolean."}
+{"heard": "I think we should wait. Or should we? I don't know, let me ask Sara first.", "pasted": "I think we should wait. Or should we? I don't know, let me ask Sara first."}
+{"heard": "Could you refactor this so that it doesn't, so that we don't have to pass the config everywhere?", "pasted": "Could you refactor this so that we don't have to pass the config everywhere?"}
+{"heard": "Remind me to call the dentist tomorrow at nine, or ten, whenever they open.", "pasted": "Remind me to call the dentist tomorrow at nine, or ten, whenever they open."}
+{"heard": "The meeting moved from Monday to Tuesday and then back to Monday again.", "pasted": "The meeting moved from Monday to Tuesday and then back to Monday again."}
+{"heard": "Delete the old migration files. Wait, don't delete them, just move them into the archive folder.", "pasted": "Move the old migration files into the archive folder."}
+{"heard": "It's not that I don't like it, it's just that it feels a bit, I don't know, crowded.", "pasted": "It's not that I don't like it, it's just that it feels a bit, I don't know, crowded."}
+{"heard": "He said he would he would send it by Friday but I haven't seen anything yet.", "pasted": "He said he would send it by Friday but I haven't seen anything yet."}
+{"heard": "Set the timeout to thirty seconds. Sixty. Let's say sixty seconds, to be safe.", "pasted": "Set the timeout to sixty seconds, to be safe."}
+{"heard": "I like the first version more than the second one but the third one is, hmm, the third one is the best.", "pasted": "I like the first version more than the second one but the third one is the best."}
+{"heard": "Try running it with verbose on and send me the, the output, the whole output please.", "pasted": "Try running it with verbose on and send me the whole output please."}
+{"heard": "We ship on the twelfth, that's a Friday, and the blog post goes out the Monday after.", "pasted": "We ship on the twelfth, that's a Friday, and the blog post goes out the Monday after."}
+{"heard": "Make the header sticky. And the footer. And give both of them a subtle shadow.", "pasted": "Make the header sticky. And the footer. And give both of them a subtle shadow."}
+{"heard": "You know what, forget it. I'll do it myself.", "pasted": "You know what, forget it. I'll do it myself."}
+{"heard": "Is it, is it possible to run the migration without downtime?", "pasted": "Is it possible to run the migration without downtime?"}
+{"heard": "Two eggs, no, three eggs, a cup of flour and half a cup of sugar.", "pasted": "Three eggs, a cup of flour and half a cup of sugar."}
+{"heard": "I need the invoice for October, and also the one for November if you have it already.", "pasted": "I need the invoice for October, and also the one for November if you have it already."}
+{"heard": "Honestly I have no idea why it does that. No idea at all.", "pasted": "Honestly I have no idea why it does that. No idea at all."}
+{"heard": "Put a border around the card. One pixel. Light gray.", "pasted": "Put a border around the card. One pixel. Light gray."}
+{"heard": "Let me rephrase that. The problem isn't the query, the problem is that we run it a thousand times.", "pasted": "Let me rephrase that. The problem isn't the query, the problem is that we run it a thousand times."}
+{"heard": "Yes yes yes, that's exactly what I meant!", "pasted": "Yes yes yes, that's exactly what I meant!"}
+{"heard": "Go to settings, then privacy, then turn off the second switch.", "pasted": "Go to settings, then privacy, then turn off the second switch."}
+{"heard": "The variable name should be max retries, not max tries.", "pasted": "The variable name should be max retries, not max tries."}
+{"heard": "I'd say about, I'd say about forty percent of the users never open that page.", "pasted": "I'd say about forty percent of the users never open that page."}
+{"heard": "Buy tomatoes, cucumbers, a bag of rice and, oh, and olive oil.", "pasted": "Buy tomatoes, cucumbers, a bag of rice and olive oil."}
+{"heard": "Tell the agent to not touch the tests. It should only change the source files. If a test fails, it should stop and ask.", "pasted": "Tell the agent to not touch the tests. It should only change the source files. If a test fails, it should stop and ask."}
+{"heard": "ابعتلي الملف بكرة الصبح، لا، النهاردة بالليل لو تقدر.", "pasted": "ابعتلي الملف النهاردة بالليل لو تقدر."}
+{"heard": "افتح ال terminal وشغل npm run build، قصدي npm run dev.", "pasted": "افتح ال terminal وشغل npm run dev."}
+{"heard": "الاجتماع يوم الحد الساعة عشرة، آه، الساعة حداشر.", "pasted": "الاجتماع يوم الحد الساعة حداشر."}
+{"heard": "Can we make the search faster? Right now it takes, I don't know, four or five seconds, and people just give up.", "pasted": "Can we make the search faster? Right now it takes, I don't know, four or five seconds, and people just give up."}
+{"heard": "Turn the volume down a bit. A bit more. Okay, that's perfect.", "pasted": "Turn the volume down a bit. A bit more. Okay, that's perfect."}
+{"heard": "Add a column for the due date, and sort by it. By default I mean, the user can still change it.", "pasted": "Add a column for the due date, and sort by it. By default I mean, the user can still change it."}
+{"heard": "The API returns a 404, sorry, a 401, when the token is expired.", "pasted": "The API returns a 401, when the token is expired."}
+{"heard": "I want to, I want you to go through every file and and remove the unused imports.", "pasted": "I want you to go through every file and remove the unused imports."}
+{"heard": "Don't worry about the tests for now, we'll add them later. Actually, you know what, add them now, it's easier while it's fresh.", "pasted": "Don't worry about the tests for now, we'll add them later. Actually, you know what, add them now, it's easier while it's fresh."}
+{"heard": "What time does the, what time do they close on Sundays?", "pasted": "What time do they close on Sundays?"}
+{"heard": "My flight lands at 6:40 in the morning, so please book the hotel from the night before.", "pasted": "My flight lands at 6:40 in the morning, so please book the hotel from the night before."}
+{"heard": "I read the whole thread and I still don't get it. Why can't we just cache the response?", "pasted": "I read the whole thread and I still don't get it. Why can't we just cache the response?"}
+{"heard": "Use a map instead of an array here, lookups are much faster that way.", "pasted": "Use a map instead of an array here, lookups are much faster that way."}
+{"heard": "Let's meet on Tuesday. No, Tuesday is bad for me. How about Thursday?", "pasted": "Let's meet on Tuesday. No, Tuesday is bad for me. How about Thursday?"}
+{"heard": "We could use Redis, or, or just keep it in memory, it's not that much data.", "pasted": "We could use Redis, or just keep it in memory, it's not that much data."}
+{"heard": "It was a very, very long day and I'm going to bed.", "pasted": "It was a very, very long day and I'm going to bed."}
+{"heard": "Please move the logo to the left, a little higher, and make it smaller.", "pasted": "Please move the logo to the left, a little higher, and make it smaller."}
+{"heard": "I got the, um, the thing you sent me, the package, it arrived yesterday. Thank you so much.", "pasted": "I got the thing you sent me, the package, it arrived yesterday. Thank you so much."}
+{"heard": "Dear Mr. Hassan, thank you for your application. We would like to invite you to an interview on Tuesday, January 12 at 10 a.m. Please bring your ID.", "pasted": "Dear Mr. Hassan, thank you for your application. We would like to invite you to an interview on Tuesday, January 12 at 10 a.m. Please bring your ID."}
+{"heard": "The first one is fine, but the second one needs work, especially the intro.", "pasted": "The first one is fine, but the second one needs work, especially the intro."}
+{"heard": "Replace every tab with two spaces, no, four spaces, in the Python files.", "pasted": "Replace every tab with four spaces, in the Python files."}
+{"heard": "If the user is not logged in, redirect them to the login page. If they are, show the dashboard.", "pasted": "If the user is not logged in, redirect them to the login page. If they are, show the dashboard."}
+{"heard": "So basically what happened is that the server ran out of memory, restarted, and then the queue got processed twice.", "pasted": "So basically what happened is that the server ran out of memory, restarted, and then the queue got processed twice."}
+{"heard": "Okay, new idea. What if we don't show the price at all until they pick a plan?", "pasted": "Okay, new idea. What if we don't show the price at all until they pick a plan?"}
+{"heard": "Grandma's recipe says 200 grams of butter, but I always use a bit less, maybe 150.", "pasted": "Grandma's recipe says 200 grams of butter, but I always use a bit less, maybe 150."}
+{"heard": "I'll take the bus. Or the train, if it's on time.", "pasted": "I'll take the bus. Or the train, if it's on time."}
+{"heard": "Ask him if he, ask him whether he wants to join us for dinner tonight.", "pasted": "Ask him whether he wants to join us for dinner tonight."}
+{"heard": "Tell Omar the keys are under the mat. No, under the flower pot, the blue one.", "pasted": "Tell Omar the keys are under the flower pot, the blue one."}
+{"heard": "Close the window, please, it's getting cold in here.", "pasted": "Close the window, please, it's getting cold in here."}
+{"heard": "You need to run install first, otherwise the, the script won't find the package.", "pasted": "You need to run install first, otherwise the script won't find the package."}
+{"heard": "It's better to ask twice than to get it wrong once.", "pasted": "It's better to ask twice than to get it wrong once."}
+{"heard": "I'm not sure if it's a bug or a feature. Probably a bug.", "pasted": "I'm not sure if it's a bug or a feature. Probably a bug."}
+{"heard": "The password must have at least eight characters, one number and one symbol. Actually make it twelve characters.", "pasted": "The password must have at least twelve characters, one number and one symbol."}
+{"heard": "What's the difference between the two plans? The page doesn't really explain it.", "pasted": "What's the difference between the two plans? The page doesn't really explain it."}
+{"heard": "Give me a summary of this file, but keep it short, three sentences max.", "pasted": "Give me a summary of this file, but keep it short, three sentences max."}
+{"heard": "I sent it on the 3rd, no the 4th of November, and I never heard back.", "pasted": "I sent it on the 4th of November, and I never heard back."}
+{"heard": "He's, he's not here right now, can I take a message?", "pasted": "He's not here right now. Can I take a message?"}
+{"heard": "No, no, that's not what I said. I said the left one, not the right one.", "pasted": "No, no, that's not what I said. I said the left one, not the right one."}
+{"heard": "Remove the shadow from the cards, and while you're at it, make the corners a bit rounder.", "pasted": "Remove the shadow from the cards, and while you're at it, make the corners a bit rounder."}
+{"heard": "There were like, there were at least fifty people in the room.", "pasted": "There were at least fifty people in the room."}
+{"heard": "I think it's a race condition because it only happens when, when two requests come in at the same time.", "pasted": "I think it's a race condition because it only happens when two requests come in at the same time."}
+{"heard": "Let the user pick a color. Three options are enough, black, white and gray.", "pasted": "Let the user pick a color. Three options are enough, black, white and gray."}
+{"heard": "We'll need a bigger car. Or two small ones.", "pasted": "We'll need a bigger car. Or two small ones."}
+{"heard": "Thanks, but no thanks. I'm happy where I am.", "pasted": "Thanks, but no thanks. I'm happy where I am."}
+{"heard": "Can you check whether the backup ran last night? The one from Sunday looked incomplete.", "pasted": "Can you check whether the backup ran last night? The one from Sunday looked incomplete."}
+{"heard": "Write it in TypeScript, not JavaScript, and use strict mode.", "pasted": "Write it in TypeScript, not JavaScript, and use strict mode."}
+{"heard": "Every time I open the app, it asks me to log in again, which is really really annoying.", "pasted": "Every time I open the app, it asks me to log in again, which is really really annoying."}
+{"heard": "The rent is due on the first, and the electricity on the fifteenth.", "pasted": "The rent is due on the first, and the electricity on the fifteenth."}
+{"heard": "لا، مش عايز أغير التصميم، عايز أغير الألوان بس.", "pasted": "لا، مش عايز أغير التصميم، عايز أغير الألوان بس."}
+{"heard": "ممكن تراجع الكود ده؟ حاسس إن فيه مشكلة في ال login.", "pasted": "ممكن تراجع الكود ده؟ حاسس إن فيه مشكلة في ال login."}
+{"heard": "بكرة إن شاء الله هنزل بدري، يعني الساعة سبعة كده.", "pasted": "بكرة إن شاء الله هنزل بدري، يعني الساعة سبعة كده."}
+{"heard": "اسمع، السيارة صارت جاهزة وفيك تمر تاخدها أي وقت، التصليح كلف ميتين، لا خلص ما تكتب السعر.", "pasted": "اسمع، السيارة صارت جاهزة وفيك تمر تاخدها أي وقت."}
+{"heard": "يا هلا فيكم وشكراً على ثقتكم فينا وإن شاء الله ما تشوفون منا إلا اللي يسركم. وصلني الطلب وبنشحنه باجر. وبنعطيكم خصم بعد، لا لا احذف هالجملة، ما وافق المدير.", "pasted": "يا هلا فيكم وشكراً على ثقتكم فينا وإن شاء الله ما تشوفون منا إلا اللي يسركم. وصلني الطلب وبنشحنه باجر."}
+{"heard": "My sister finished third in the regional swimming final, which nobody saw coming, least of all her coach, who had already left to move the car.", "pasted": "My sister finished third in the regional swimming final, which nobody saw coming, least of all her coach, who had already left to move the car."}
+{"heard": "Scroll to the top when the page, no, focus the search field when the page opens.", "pasted": "Focus the search field when the page opens."}
+{"heard": "Rewrite it in Rust. You know what, leave it in Python and fix the slow loop.", "pasted": "Leave it in Python and fix the slow loop."}
+{"heard": "The new coffee machine finally arrived this morning. The whole manual is in German, in Dutch, and I don't speak a word of it. Could your colleague tell me what the yellow button does?", "pasted": "The new coffee machine finally arrived this morning. The whole manual is in Dutch, and I don't speak a word of it. Could your colleague tell me what the yellow button does?"}
+{"heard": "I have to show the config to the ops people, so print it as jason, as yamel with comments.", "pasted": "I have to show the config to the ops people, so print it as YAML with comments."}
+{"heard": "In Neo Vim, lazy load telescope dot lua only when I press space F.", "screen": "Neovim\n~/.config/nvim/lua/plugins/telescope.lua\nreturn { 'nvim-telescope/telescope.nvim', dependencies = { 'plenary.nvim' } }\n:Lazy sync", "pasted": "In Neovim, lazy load telescope.lua only when I press space F."}
+{"heard": "The gentleman by the window was, he slept right through and hasn't asked for any more pain relief. His daughter's coming in at two and would like a word with the doctor.", "pasted": "The gentleman by the window slept right through and hasn't asked for any more pain relief. His daughter's coming in at two and would like a word with the doctor."}
+{"heard": "She was, she is allergic to penicillin.", "pasted": "She is allergic to penicillin."}
+{"heard": "Could could you, uh, hold the the ladder.", "pasted": "Could you hold the ladder?"}
+{"heard": "Sorry I missed your call I was in the shower what's up.", "pasted": "Sorry I missed your call. I was in the shower. What's up?"}
+{"heard": "See you there don't be late.", "pasted": "See you there. Don't be late."}
+{"heard": "The host and port are fine.", "screen": "Notes\nhost/port settings\nHelp", "pasted": "The host and port are fine."}
+{"heard": "It works for login and signup now.", "screen": "Notes\nlogin/signup settings\nHelp", "pasted": "It works for login and signup now."}
+{"heard": "The copy and paste are fine.", "screen": "Notes\ncopy-paste = 3\nHelp", "pasted": "The copy and paste are fine."}
+{"heard": "It works for request and response now.", "screen": "Notes\nrequest_response = 3\nHelp", "pasted": "It works for request and response now."}
+{"heard": "Is Cloud Code open?", "screen": "Claude Code v2.1\n~/Projects/shop\n> I use Cloud Code every day.\nI looked at the tests and changed two files.\n", "pasted": "Is Claude Code open?"}
+{"heard": "Tell Cloud Code to write the tests.", "screen": "Claude Code v2.1\n~/Projects/shop\n> I use Cloud Code every day.\nI looked at the tests and changed two files.\n", "pasted": "Tell Claude Code to write the tests."}
+{"heard": "Then cloud code opened the file.", "screen": "Claude Code v2.1\n~/Projects/sawt\nGoogle Cloud console\n", "pasted": "Then Claude Code opened the file."}
+{"heard": "I use Cloud Code every day.", "screen": "Claude Code v2.1\n~/Projects/sawt\nCloud sync is on.\n", "pasted": "I use Claude Code every day."}
+{"heard": "Our cloud costs went up again.", "screen": "Claude Code v2.1\n~/Projects/sawt\nGoogle Cloud console\n", "pasted": "Our cloud costs went up again."}
+{"heard": "Our cloud costs went up again.", "screen": "Claude Code v2.1\n~/Projects/sawt\nCloud Run\n", "pasted": "Our cloud costs went up again."}
+{"heard": "Rename created underscore at to something better.", "screen": "app.tsx page.tsx layout.tsx index.ts index.test.ts main.rs lib.rs route.ts users.py config.json package.json package-lock.json utils.test.ts schema.sql button.css README.md PLAN.md user_id get_user max_size api-client.ts docker-compose.yml docker-compose.dev.yml created_at", "pasted": "Rename created_at to something better."}
+{"heard": "The bug is in package dash lock dot json.", "screen": "app.tsx page.tsx layout.tsx index.ts index.test.ts main.rs lib.rs route.ts users.py config.json package.json package-lock.json utils.test.ts schema.sql button.css README.md PLAN.md user_id get_user max_size api-client.ts docker-compose.yml docker-compose.dev.yml created_at", "pasted": "The bug is in package-lock.json."}
+{"heard": "I think fetchOrder is ready.", "screen": "Today: fetchOrder and fetchOrders here", "pasted": "I think fetchOrder is ready."}
+{"heard": "I think Lina is ready.", "screen": "Today: Lina and Lena here", "pasted": "I think Lina is ready."}
+{"heard": "Ask about Sara tomorrow.", "screen": "Files: Sara and Sarah here", "pasted": "Ask about Sara tomorrow."}
+{"heard": "Ask about startServer tomorrow.", "screen": "Files: startServer and stopServer here", "pasted": "Ask about startServer tomorrow."}
+{"heard": "Open Rugab and look at the log. If Rugab is slow, tell me. I think Rugab needs more memory, and Rugab should not start twice.", "screen": "Ahmed Ragab", "pasted": "Open Ragab and look at the log. If Ragab is slow, tell me. I think Ragab needs more memory, and Ragab should not start twice."}
+{"heard": "Can you look at app slash api slash route dot ts again?", "screen": "modified: src/app/page.tsx\nmodified: core/src/lib.rs\nmodified: app/api/route.ts\nmodified: src/utils/index.ts\nmodified: tests/test_user.py\nmodified: docs/PLAN.md\nmodified: web/src/button.css\nmodified: scripts/build.sh\nmodified: server/routes/users.ts\nmodified: config/settings.yml\nmodified: src/lib/auth.test.ts\nmodified: docs/release-notes.md", "pasted": "Can you look at app/api/route.ts again?"}
+{"heard": "Rename src slash utils slash index dot ts to something better.", "screen": "modified: src/app/page.tsx\nmodified: core/src/lib.rs\nmodified: app/api/route.ts\nmodified: src/utils/index.ts\nmodified: tests/test_user.py\nmodified: docs/PLAN.md\nmodified: web/src/button.css\nmodified: scripts/build.sh\nmodified: server/routes/users.ts\nmodified: config/settings.yml\nmodified: src/lib/auth.test.ts\nmodified: docs/release-notes.md", "pasted": "Rename src/utils/index.ts to something better."}
+{"heard": "Please open package-lock.json and fix it.", "screen": "src app.tsx page.tsx layout.tsx index.ts index.test.ts main.rs main.py lib.rs route.ts routes.ts user.py users.py config.json config.yaml package.json package-lock.json test.py utils.ts utils.test.ts settings.py settings.dev.py button.css button.tsx vite.config.ts vitest.config.ts get_user get_users README.md schema.sql schema.ts", "pasted": "Please open package-lock.json and fix it."}
+{"heard": "Rename route.ts to something better.", "screen": "src app.tsx page.tsx layout.tsx index.ts index.test.ts main.rs main.py lib.rs route.ts routes.ts user.py users.py config.json config.yaml package.json package-lock.json test.py utils.ts utils.test.ts settings.py settings.dev.py button.css button.tsx vite.config.ts vitest.config.ts get_user get_users README.md schema.sql schema.ts", "pasted": "Rename route.ts to something better."}
+{"heard": "We should look at getUser again.", "screen": "Files: getUser and GetUser here", "pasted": "We should look at getUser again."}
+{"heard": "Rename node_modules to something better.", "screen": "Files: node_modules and nodeModules here", "pasted": "Rename node_modules to something better."}
+{"heard": "Madde madde yaz, çadır, uyku tulumu, el feneri, sinek kovucu.", "pasted": "- Çadır\n- Uyku tulumu\n- El feneri\n- Sinek kovucu"}
+{"heard": "Mình đi thứ hai, à không, thứ ba nhé.", "pasted": "Mình đi thứ ba nhé."}
+{"heard": "Sign the contract. Scan the contract and send it to Anna.", "pasted": "Sign the contract. Scan the contract and send it to Anna."}
+{"heard": "Copy the link, paste the link into the chat.", "pasted": "Copy the link, paste the link into the chat."}
+{"heard": "Stop the server. Restart the server with the new config.", "pasted": "Stop the server. Restart the server with the new config."}
+{"heard": "Number 1, call the bank. Number 2, pay the rent. Number 1, buy milk. Number 2, buy eggs.", "pasted": "1. Call the bank\n2. Pay the rent\n1. Buy milk\n2. Buy eggs"}
+{"heard": "I need 3 apples. No, 5.", "pasted": "I need 5 apples."}
+{"heard": "We can can the tomatoes.", "pasted": "We can can the tomatoes."}
+{"heard": "I want to. I just need more time.", "pasted": "I want to. I just need more time."}
+{"heard": "Hi Sam. Call me later. Delete that. Email me.", "pasted": "Hi Sam. Call me later. Delete that. Email me."}
+{"heard": "The post man arrived.", "screen": "Launch Postman", "pasted": "The post man arrived."}
+{"heard": "Ask Cloud Code to inspect our cloud code.", "screen": "Claude Code", "pasted": "Ask Claude Code to inspect our cloud code."}
+{"heard": "Fix the user state hook.", "screen": "Fix the React useState hook.", "pasted": "Fix the useState hook."}
+{"heard": "Create a loading indicator component.", "screen": "LoadingIndicator.tsx, ErrorMessage.tsx, ShippingAddress.swift", "pasted": "Create a LoadingIndicator component."}
+{"heard": "Write a test for the empty state and one for the, what's it called, the error state.", "pasted": "Write a test for the empty state and one for the, what's it called, the error state."}
+{"heard": "Undo the last change. No, not the last one, the one before that.", "pasted": "Undo the last change. No, not the last one, the one before that."}
+{"heard": "Update the readme with the new install steps and mention that you need Python 3.12 or later, 3.13 is better.", "pasted": "Update the README with the new install steps and mention that you need Python 3.12 or later, 3.13 is better."}
+{"heard": "Your grandfather and I met, er, met at a dance in Cork, no, it was Kerry, the summer I turned nineteen.", "pasted": "Your grandfather and I met at a dance in Kerry, the summer I turned nineteen."}
+{"heard": "Start harbour D with run dev and watch the log while you change assigned dot go.", "screen": "Harbourmaster  repo\ncmd/harbourd/main.go\ninternal/berth/assign.go\nMakefile target: run-dev\nlast render failed at frame 112 of 240", "pasted": "Start harbourd with run-dev and watch the log while you change assign.go."}
+{"heard": "Can you can you send me the link again?", "pasted": "Can you send me the link again?"}
+{"heard": "Slide two is too full slide six has the old logo.", "pasted": "Slide two is too full. Slide six has the old logo."}
+{"heard": "Open Playright and look at the log. If Playright is slow, tell me. I think Playright needs more memory, and Playright should not start twice.", "screen": "Playwright test", "pasted": "Open Playwright and look at the log. If Playwright is slow, tell me. I think Playwright needs more memory, and Playwright should not start twice."}
+{"heard": "Hi Sam, I'll be late, scratch that.", "pasted": "Hi Sam.", "known": true}
+{"heard": "We should, we should, we should test it.", "pasted": "We should test it."}
+{"heard": "Bullet points. Call Sarah, Sam, and Lee. Pay $1,200 by 3.30.", "pasted": "- Call Sarah, Sam, and Lee\n- Pay $1,200 by 3.30", "known": true}
+{"heard": "رقم واحد: بيض، رقم اثنين: حليب، رقم ثلاثة: خبز", "pasted": "1. بيض\n2. حليب\n3. خبز", "known": true}
+{"heard": "Try cloud code.", "screen": "claude --resume", "pasted": "Try Claude Code.", "known": true}
+{"heard": "Rebase this brunch.", "screen": "Clear the Redis cache. Rebase your branch. Open a pull request. Let's meet. Retry the webhook. Auth middleware.", "pasted": "Rebase this branch.", "known": true}
+{"heard": "Please fix the typo in the second paragraph. It should be, it should say receive, not recieve.", "pasted": "Please fix the typo in the second paragraph. It should say receive, not recieve.", "known": true}
+{"heard": "I'll be there at five. Make that five thirty. The traffic is terrible.", "pasted": "I'll be there at five thirty. The traffic is terrible.", "known": true}
+{"heard": "Rename the branch to fix login, dash, no, just fix login.", "pasted": "Rename the branch to fix login.", "known": true}
+{"heard": "كلم المدير وقوله إننا محتاجين يومين زيادة، لا تلات أيام، عشان نخلص الاختبارات.", "pasted": "كلم المدير وقوله إننا محتاجين تلات أيام عشان نخلص الاختبارات.", "known": true}
+{"heard": "Drop the staging database. Stop, stop that was the wrong window. List all the databases and their sizes.", "pasted": "List all the databases and their sizes.", "known": true}
+{"heard": "The big tent, the small tent, is in the loft behind the suitcases.", "pasted": "The small tent is in the loft behind the suitcases.", "known": true}
+{"heard": "Ladies and, good evening, ladies and gentlemen. The performance will, it begins in ten minutes, so please, uh, please take your seats.", "pasted": "Good evening, ladies and gentlemen. The performance begins in ten minutes, so please take your seats.", "known": true}
+{"heard": "I'm outside come and let me in.", "pasted": "I'm outside. Come and let me in.", "known": true}
+{"heard": "Eh, oye, que que ya he llegado a casa.", "pasted": "Oye, que ya he llegado a casa.", "known": true}
+{"heard": "Open Mateush and look at the log. If Mateush is slow, tell me. I think Mateush needs more memory, and Mateush should not start twice.", "screen": "Mateusz Nowak", "pasted": "Open Mateusz and look at the log. If Mateusz is slow, tell me. I think Mateusz needs more memory, and Mateusz should not start twice.", "known": true}
+{"heard": "New line.", "pasted": "\n", "known": true}
+{"heard": "New paragraph.", "pasted": "\n\n", "known": true}

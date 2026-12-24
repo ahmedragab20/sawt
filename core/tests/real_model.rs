@@ -3,11 +3,13 @@
 //! Ignored by default: needs `sawt models pull parakeet-ultra` first. Run with
 //! `make test-real`.
 
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sawt_core::audio::{self, SAMPLE_RATE};
 use sawt_core::catalog::Catalog;
+use sawt_core::editor::{Editor, Place};
 use sawt_core::engine::Engine;
 use sawt_core::store::Store;
 use sawt_core::wer::score;
@@ -19,11 +21,16 @@ const DICTATION: &str = "The new dictation tool runs entirely on this computer, 
     time. Larger models are slower but make fewer mistakes, so the right choice depends on your machine and on the \
     languages you speak.";
 
-const DEFAULT_MODEL: &str = "parakeet-ultra";
+const DEFAULT_MODEL: &str = "cohere-transcribe-2.0";
 
-/// The Parakeet models the spoken edits are written for. They punctuate the
-/// same speech differently, so each one that's downloaded is tested.
-const EDIT_MODELS: &[&str] = &[DEFAULT_MODEL, "parakeet-unified-en"];
+/// Models the spoken-edit integration tests run against. Every downloaded one
+/// is checked, since speech models punctuate the same audio differently.
+const EDIT_MODELS: &[&str] = &[
+    "cohere-transcribe-2.0",
+    "cohere-transcribe-2.0-nano",
+    "parakeet-ultra",
+    "parakeet-unified-en",
+];
 
 fn engine(id: &str) -> Engine {
     if std::env::var_os("SAWT_ENGINE_LOGS").is_none() {
@@ -251,7 +258,7 @@ fn cohere_resumes_after_a_pause_and_never_reuses_the_other_transcript_style() {
         clip.extend(silence(0.6));
         let finished = engine.transcribe(&clip, None).unwrap();
         assert_eq!(finished.previewed, 0, "{id} reused the unfinished take");
-        let text = sawt_core::edits::apply(&finished.text);
+        let text = pasted(&mut editor(), &engine, &finished.text);
         assert_eq!(
             score("I want you to review the implementation.", &text).errors(),
             0,
@@ -431,9 +438,21 @@ const PROSE: &[&str] = &[
     DICTATION,
 ];
 
-/// What sawt pastes for a transcript: spoken edits, then lists.
-fn pasted(heard: &str) -> String {
-    sawt_core::lists::format(&sawt_core::edits::apply(heard))
+fn editor() -> Editor {
+    let thinker = Path::new(env!("CARGO_MANIFEST_DIR")).join("../models/thinker.gguf");
+    Editor::open(&thinker).expect("the thinker should open")
+}
+
+/// What sawt pastes for what an engine just heard, without anything learned on
+/// this Mac.
+fn pasted(editor: &mut Editor, engine: &Engine, heard: &str) -> String {
+    let place = Place {
+        personal: false,
+        ..Place::default()
+    };
+    editor
+        .edit(heard, engine.times(heard), &place)
+        .expect("editing should work")
 }
 
 /// Words a person would read, with numbers up to ten spelled out and "p.m."
@@ -472,6 +491,7 @@ fn same_lines(expected: &str, actual: &str) -> bool {
 #[ignore = "needs a downloaded model"]
 fn spoken_edits_land_for_every_voice() {
     let mut engines = edit_engines();
+    let mut editor = editor();
     let mut failures = Vec::new();
     for voice in VOICES {
         for (said, expected) in EDITED {
@@ -481,7 +501,7 @@ fn spoken_edits_land_for_every_voice() {
                     .transcribe(&clip, Some("en"))
                     .expect("transcription should work")
                     .text;
-                let pasted = pasted(&heard);
+                let pasted = pasted(&mut editor, engine, &heard);
                 let landed = pasted != heard && same_lines(expected, &pasted);
                 println!(
                     "{} [{model}, {voice}] {heard:?} -> {pasted:?}",
@@ -508,6 +528,7 @@ fn spoken_edits_land_for_every_voice() {
 #[ignore = "needs a downloaded model"]
 fn speech_that_only_sounds_like_an_edit_is_left_alone() {
     let mut engines = edit_engines();
+    let mut editor = editor();
     let mut failures = Vec::new();
     for voice in VOICES {
         for said in PROSE {
@@ -517,8 +538,8 @@ fn speech_that_only_sounds_like_an_edit_is_left_alone() {
                     .transcribe(&clip, Some("en"))
                     .expect("transcription should work")
                     .text;
-                let edited = sawt_core::edits::apply(&heard);
-                let kept = edited == heard;
+                let edited = pasted(&mut editor, engine, &heard);
+                let kept = same_lines(&heard, &edited);
                 println!("{} [{model}, {voice}] {heard:?}", if kept { "ok  " } else { "FAIL" });
                 if !kept {
                     failures.push(format!("[{model}, {voice}] heard {heard:?}, changed to {edited:?}"));

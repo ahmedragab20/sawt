@@ -10,6 +10,7 @@ use crate::catalog::{Catalog, ModelEntry};
 use crate::chunks::{self, MAX_CHUNK_SECONDS};
 use crate::speech::Detector;
 use crate::store::Store;
+use crate::thinker::WordTimes;
 use crate::{Error, Result};
 
 /// Context kept after speech, so soft word endings are not clipped. It is
@@ -51,6 +52,10 @@ pub struct Engine {
     vocabulary: Vec<String>,
     /// Default on models without style control. Otherwise verbatim or clean.
     style: TranscriptStyle,
+    /// Words where the model can tell when each was said.
+    timestamps: TimestampKind,
+    /// The last complete text, for [`Engine::times`].
+    said: Said,
 }
 
 /// What the model heard in one chunk of a recording.
@@ -58,7 +63,46 @@ struct Heard {
     span: Range<usize>,
     print: u64,
     language: Option<String>,
+    said: Said,
+}
+
+/// Words, and when each of them was said.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Said {
     text: String,
+    times: WordTimes,
+}
+
+impl Said {
+    fn new(transcript: Transcript) -> Self {
+        let text = transcript.text.trim().to_owned();
+        let words = text.split_whitespace().count();
+        let times = if transcript.words.len() == words {
+            transcript
+                .words
+                .iter()
+                .map(|word| Some((word.t0_ms, word.t1_ms)))
+                .collect()
+        } else {
+            vec![None; words]
+        };
+        Self { text, times }
+    }
+
+    /// Adds what was said in the chunk of the recording that starts at `sample`.
+    fn push(&mut self, chunk: &Self, sample: usize) {
+        if chunk.text.is_empty() {
+            return;
+        }
+        if !self.text.is_empty() {
+            self.text.push(' ');
+        }
+        self.text.push_str(&chunk.text);
+        let start = (sample * 1000 / SAMPLE_RATE) as i64;
+        let times = chunk.times.iter();
+        self.times
+            .extend(times.map(|time| time.map(|(from, to)| (start + from, start + to))));
+    }
 }
 
 impl Heard {
@@ -82,6 +126,10 @@ impl Engine {
         } else {
             TranscriptStyle::Default
         };
+        let timestamps = match model.capabilities()?.max_timestamp_kind {
+            TimestampKind::Word | TimestampKind::Token => TimestampKind::Word,
+            _ => TimestampKind::None,
+        };
         let session = model.session()?;
 
         let vad_artifact = &catalog.vad().artifact;
@@ -99,6 +147,8 @@ impl Engine {
             takes_vocabulary,
             vocabulary: Vec::new(),
             style,
+            timestamps,
+            said: Said::default(),
         })
     }
 
@@ -158,7 +208,7 @@ impl Engine {
     pub fn prewarm(&mut self) -> Result<()> {
         let silence = vec![0.0; SAMPLE_RATE];
         let language = self.entry.language_hint(None)?;
-        heard_text(self.session.run(&silence, &run_options(language, &[], self.style)))?;
+        heard(self.session.run(&silence, &self.options(language)))?;
         Ok(())
     }
 
@@ -177,32 +227,35 @@ impl Engine {
             None => vec![0..pcm.len()],
         };
 
-        let mut parts = Vec::with_capacity(spans.len());
+        let mut all = Said::default();
         let mut previewed = 0;
         for span in &spans {
             let audio = &pcm[span.clone()];
-            let text = match previews.iter().find(|heard| heard.is(span, audio, &language)) {
+            match previews.iter().find(|heard| heard.is(span, audio, &language)) {
                 Some(heard) => {
                     previewed += 1;
-                    heard.text.clone()
+                    all.push(&heard.said, span.start);
                 }
-                None => heard_text(
-                    self.session
-                        .run(audio, &run_options(language.clone(), &self.vocabulary, self.style)),
-                )?,
-            };
-            let text = text.trim();
-            if !text.is_empty() {
-                parts.push(text.to_owned());
+                None => {
+                    let options = self.options(language.clone());
+                    all.push(&heard(self.session.run(audio, &options))?, span.start);
+                }
             }
         }
+        self.said = all;
         Ok(Outcome {
-            text: parts.join(" "),
+            text: self.said.text.clone(),
             audio_seconds: pcm.len() as f64 / SAMPLE_RATE as f64,
             compute_ms: started.elapsed().as_secs_f64() * 1000.0,
             chunks: spans.len(),
             previewed,
         })
+    }
+
+    /// When each word of `text`, as divided by spaces, was said, if that is what
+    /// the last [`Engine::transcribe`] or [`Engine::caption`] at a pause heard.
+    pub fn times(&self, text: &str) -> Option<&WordTimes> {
+        (self.said.text == text).then_some(&self.said.times)
     }
 
     /// The words to show while `pcm`, the recording so far, goes on. During
@@ -215,8 +268,12 @@ impl Engine {
         }
         if paused && self.detector.is_some() {
             let ready = self.prepare_preview(pcm, language, true)?;
-            let parts: Vec<&str> = self.previews.iter().map(|part| part.text.trim()).collect();
-            return Ok(ready.then(|| parts.join(" ")));
+            let mut all = Said::default();
+            self.previews
+                .iter()
+                .for_each(|heard| all.push(&heard.said, heard.span.start));
+            self.said = all;
+            return Ok(ready.then(|| self.said.text.clone()));
         }
         let language = self.entry.language_hint(language)?;
         let from = pcm.len().saturating_sub(RECENT_SAMPLES);
@@ -230,21 +287,24 @@ impl Engine {
             }
             None => &pcm[from..],
         };
-        Ok(Some(self.try_preview(recent, language)?.unwrap_or_default()))
+        // Only what is pasted needs to know when each word was said.
+        let options = RunOptions {
+            timestamps: TimestampKind::None,
+            ..self.options(language)
+        };
+        Ok(Some(self.try_preview(recent, options)?.unwrap_or_default().text))
     }
 
-    fn try_preview(&mut self, audio: &[f32], language: Option<String>) -> Result<Option<String>> {
+    fn try_preview(&mut self, audio: &[f32], options: RunOptions) -> Result<Option<Said>> {
         if self.stop_previews.is_cancelled() {
             return Ok(None);
         }
         self.session.set_cancel_token(&self.stop_previews);
-        let run = self
-            .session
-            .run(audio, &run_options(language, &self.vocabulary, self.style));
+        let run = self.session.run(audio, &options);
         self.session.clear_cancel_token();
         match run {
             Err(RunError::Aborted { .. }) => Ok(None),
-            run => heard_text(run).map(Some),
+            run => heard(run).map(Some),
         }
     }
 
@@ -293,12 +353,12 @@ impl Engine {
                 heard.push(self.previews.swap_remove(known));
                 continue;
             }
-            match self.try_preview(audio, language.clone()) {
-                Ok(Some(text)) => heard.push(Heard {
+            match self.try_preview(audio, self.options(language.clone())) {
+                Ok(Some(said)) => heard.push(Heard {
                     span: span.clone(),
                     print: fingerprint(audio),
                     language: language.clone(),
-                    text,
+                    said,
                 }),
                 Ok(None) => break,
                 Err(error) => {
@@ -309,6 +369,16 @@ impl Engine {
         }
         self.previews = heard;
         outcome.map(|()| pausing && self.previews.len() == spans.len() && !self.stop_previews.is_cancelled())
+    }
+
+    fn options(&self, language: Option<String>) -> RunOptions {
+        RunOptions {
+            language,
+            transcript_style: self.style,
+            timestamps: self.timestamps,
+            vocabulary: self.vocabulary.clone(),
+            ..RunOptions::default()
+        }
     }
 
     /// Where the speech is, or `None` without the silence model.
@@ -327,11 +397,11 @@ fn planned(speech: &[Range<usize>], total: usize) -> Vec<Range<usize>> {
     )
 }
 
-/// The text of a run. A model stopped by its repetition or length guard still
+/// What a run heard. A model stopped by its repetition or length guard still
 /// returns what it heard before that, which beats losing the whole dictation.
-fn heard_text(run: transcribe_cpp::Result<Transcript>) -> Result<String> {
+fn heard(run: transcribe_cpp::Result<Transcript>) -> Result<Said> {
     match run {
-        Ok(transcript) => Ok(transcript.text),
+        Ok(transcript) => Ok(Said::new(transcript)),
         Err(
             RunError::OutputTruncated {
                 partial: Some(partial), ..
@@ -339,18 +409,8 @@ fn heard_text(run: transcribe_cpp::Result<Transcript>) -> Result<String> {
             | RunError::OutputRepetition {
                 partial: Some(partial), ..
             },
-        ) => Ok(partial.text),
+        ) => Ok(Said::new(*partial)),
         Err(error) => Err(error.into()),
-    }
-}
-
-fn run_options(language: Option<String>, vocabulary: &[String], style: TranscriptStyle) -> RunOptions {
-    RunOptions {
-        language,
-        transcript_style: style,
-        timestamps: TimestampKind::None,
-        vocabulary: vocabulary.to_vec(),
-        ..RunOptions::default()
     }
 }
 
@@ -373,12 +433,40 @@ mod tests {
     }
 
     #[test]
+    fn every_word_knows_when_it_was_said_in_the_recording() {
+        let word = |text: &str, from, to| transcribe_cpp::Word {
+            text: text.to_owned(),
+            t0_ms: from,
+            t1_ms: to,
+            ..Default::default()
+        };
+        let heard = |text: &str, words| {
+            Said::new(Transcript {
+                text: text.to_owned(),
+                words,
+                ..Transcript::default()
+            })
+        };
+        let mut all = Said::default();
+        all.push(
+            &heard(" So far. ", vec![word("So", 80, 200), word("far.", 240, 600)]),
+            0,
+        );
+        all.push(&heard("", Vec::new()), SAMPLE_RATE);
+        all.push(&heard("So good.", vec![word("So", 100, 300)]), 2 * SAMPLE_RATE);
+        all.push(&heard("Yes.", vec![word("Yes.", 100, 300)]), 5 * SAMPLE_RATE);
+        assert_eq!(all.text, "So far. So good. Yes.");
+        let times = [Some((80, 200)), Some((240, 600)), None, None, Some((5100, 5300))];
+        assert_eq!(all.times, times);
+    }
+
+    #[test]
     fn a_repetition_stop_keeps_what_was_heard() {
         let run = Err(RunError::OutputRepetition {
             message: "loop".to_owned(),
             partial: partial("so far"),
         });
-        assert_eq!(heard_text(run).unwrap(), "so far");
+        assert_eq!(heard(run).unwrap().text, "so far");
     }
 
     #[test]
@@ -387,7 +475,7 @@ mod tests {
             message: "budget".to_owned(),
             partial: partial("so far"),
         });
-        assert_eq!(heard_text(run).unwrap(), "so far");
+        assert_eq!(heard(run).unwrap().text, "so far");
     }
 
     #[test]
@@ -397,7 +485,7 @@ mod tests {
             partial: None,
         });
         assert!(matches!(
-            heard_text(run),
+            heard(run),
             Err(crate::Error::Engine(RunError::OutputRepetition { partial: None, .. }))
         ));
     }
@@ -405,6 +493,6 @@ mod tests {
     #[test]
     fn other_failures_stay_failures() {
         let run = Err(RunError::InputTooLong("too much audio".to_owned()));
-        assert!(heard_text(run).unwrap_err().to_string().contains("too much audio"));
+        assert!(heard(run).unwrap_err().to_string().contains("too much audio"));
     }
 }

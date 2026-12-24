@@ -34,10 +34,11 @@ struct VoiceBenchmark: Identifiable, Sendable {
             let clip = try archive.load(entry.id)
             let start = Recorder.now
             let raw = try engine.transcribe(clip.samples, language: language, clean: edits)
-            let draft = DictationDraft(raw: raw, around: Surroundings(app: clip.app), appliesEdits: edits)
-            let personalized = lists ? formattingLists(in: draft.draft) : draft.draft
+            var place = Surroundings(app: clip.app, edits: edits, lists: lists)
+            let personalized = engine.edit(raw, for: place)
             result.durations.append(Int((Recorder.now - start) * 1000))
-            let baseline = lists ? formattingLists(in: draft.speech) : draft.speech
+            place.personal = false
+            let baseline = engine.edit(raw, for: place)
             let count = sawt_word_errors(clip.text, "")
             guard count > 0 else { throw VoiceArchive.Failure.invalid }
             result.words += Int(count)

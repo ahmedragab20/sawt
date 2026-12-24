@@ -14,6 +14,13 @@ cp "$ROOT/.build/release/Sawt" "$APP/Contents/MacOS/Sawt"
 cp "$ROOT/scripts/Info.plist" "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources"
 cp "$ROOT/assets/brand/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+# The model that finishes the text. It isn't in the repository. Without it the
+# app pastes what was heard.
+if [[ -f "$ROOT/models/thinker.gguf" ]]; then
+  cp "$ROOT/models/thinker.gguf" "$APP/Contents/Resources/thinker.gguf"
+else
+  echo "warning: no models/thinker.gguf; this build pastes text as it was heard" >&2
+fi
 
 # Ad-hoc signatures change on every build, and macOS then silently drops the
 # Accessibility grant. Prefer a stable local identity when one exists.

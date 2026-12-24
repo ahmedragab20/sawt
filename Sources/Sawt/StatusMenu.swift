@@ -61,9 +61,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         case .loading: ("Loading model", "Dictation starts once it's ready")
         case .ready where dictation.lastDictation?.needsPaste == true:
             ("Dictation ready", "Place your cursor, then choose Insert")
-        case .ready:
-            ("Ready", settings.reviewsDictation ? dictation.lastDictation?.review ?? "Hold Option to speak"
-                : "Hold Option to speak")
+        case .ready where dictation.pastesAsHeard:
+            ("Ready, but text stays as heard", "Reinstall sawt to finish text again")
+        case .ready: ("Ready", "Hold Option to speak")
         case .listening: ("Listening", "Release Option to paste")
         case .transcribing: ("Transcribing", "The text lands where you're typing")
         case let .failed(message): ("Model didn't load", message)
@@ -111,16 +111,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(action("Preview Live Words", #selector(previewLiveWords), symbol: "play.circle"))
         menu.addItem(.separator())
         let writing = group("Writing", symbol: "pencil.line", in: menu)
-        let review = action("Extra AI Review (Slower)", #selector(toggleReview), symbol: "checkmark.bubble")
-        review.state = settings.reviewsDictation ? .on : .off
-        review.toolTip = "Ask Apple Intelligence on this Mac for a second check. Adds up to two seconds before paste."
-        writing.addItem(review)
-        if settings.reviewsDictation, let reason = LocalReview.availability {
-            writing.addItem(NSMenuItem(title: reason, action: nil, keyEquivalent: ""))
-        }
         let edits = action("Apply Spoken Edits", #selector(toggleEdits), symbol: "pencil.line")
         edits.state = settings.appliesEdits ? .on : .off
-        edits.toolTip = "Cleans up stutters and false starts, uses clean mode on supported models, and applies “no wait”, “scratch that” and “new line”."
+        edits.toolTip = "Leaves out hesitations, repeats and false starts, makes the corrections you say, and breaks lines when you ask. It goes by meaning, so there are no commands to learn."
         writing.addItem(edits)
         let lists = action("Format Spoken Lists", #selector(toggleLists), symbol: "list.bullet")
         lists.state = settings.formatsLists ? .on : .off
@@ -129,7 +122,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let context = action("Use Screen Context", #selector(toggleScreenContext), symbol: "text.viewfinder")
         context.state = settings.usesScreenContext ? .on : .off
         context.toolTip =
-            "Checks names, spellings and spacing using the field and nearby text, even when extra AI review is off"
+            "Checks names, spellings and spacing using the field and nearby text"
         privacy.addItem(context)
         let screenText = action("Read Screen Text", #selector(toggleScreenText), symbol: "macwindow")
         screenText.state = settings.readsScreenText ? .on : .off
@@ -138,7 +131,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         privacy.addItem(screenText)
         let learning = action("Learn From Corrections", #selector(toggleLearning), symbol: "graduationcap")
         learning.state = settings.learnsCorrections ? .on : .off
-        learning.toolTip = "Fix a word sawt misheard, and once it has seen the same fix twice, it writes it your way"
+        learning.toolTip = "Fix a word sawt misheard, and it learns to write it your way. Names it puts right from your screen are remembered too"
         privacy.addItem(learning)
         let sessions = action("Learn From Sessions", #selector(toggleSessions), symbol: "clock")
         sessions.state = dictation.sessions.enabled ? .on : .off
@@ -198,12 +191,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return item
     }
 
-    /// The words learned so far, each one forgotten when chosen; nil if they
-    /// can't be read.
+    /// The words and names learned so far, each one forgotten when chosen; nil
+    /// if they can't be read.
     private func learnedWords() -> NSMenuItem? {
         guard let rules = try? LearnedRules.all() else { return nil }
+        let names = (try? RememberedNames.all()) ?? []
         let submenu = NSMenu()
-        if rules.isEmpty {
+        if rules.isEmpty, names.isEmpty {
             submenu.addItem(NSMenuItem(title: "None yet", action: nil, keyEquivalent: ""))
         }
         for rule in rules {
@@ -226,9 +220,21 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             }
             submenu.addItem(entry)
         }
+        if !names.isEmpty {
+            submenu.addItem(.sectionHeader(title: "Names Put Right"))
+            for name in names.suffix(20).reversed() {
+                let entry = NSMenuItem(title: name, action: #selector(forgetName(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.representedObject = name
+                entry.toolTip = "Choose to forget it"
+                submenu.addItem(entry)
+            }
+            submenu.addItem(.separator())
+            submenu.addItem(action("Forget All \(names.count) Names", #selector(forgetNames), symbol: "trash"))
+        }
         let item = NSMenuItem(title: "Learned Words", action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: "book", accessibilityDescription: nil)
-        item.toolTip = "Words learned from your fixes. Only these pairs are saved"
+        item.toolTip = "Words learned from your fixes, and names put right from your screen. Nothing else is saved"
         item.submenu = submenu
         return item
     }
@@ -283,10 +289,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         dictation.previewLiveWords()
     }
 
-    @objc private func toggleReview() {
-        settings.reviewsDictation.toggle()
-    }
-
     @objc private func toggleEdits() {
         settings.appliesEdits.toggle()
     }
@@ -316,6 +318,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func forgetRule(_ sender: NSMenuItem) {
         guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
         try? LearnedRules.remove(heard: pair[0], meant: pair[1])
+    }
+
+    @objc private func forgetName(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        try? RememberedNames.forget(name)
+    }
+
+    @objc private func forgetNames() {
+        try? RememberedNames.forget(nil)
     }
 
     /// Turning it on plays the click that starts a dictation, so it's felt right away.

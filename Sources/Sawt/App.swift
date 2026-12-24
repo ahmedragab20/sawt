@@ -31,11 +31,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--transcribe-file" {
             SmokeTest.run(wav: CommandLine.arguments[2])
         }
-        if CommandLine.arguments.dropFirst() == ["--review"] {
-            let extraReview = AppSettings().reviewsDictation
-            Task.detached { await SmokeTest.review(extraReview: extraReview) }
-            dispatchMain()
-        }
         if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--water-demo" {
             WaterDemo.run(plain: CommandLine.arguments.contains("plain"), wordsOnly: CommandLine.arguments.contains("words"))
         }
@@ -111,44 +106,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// `Sawt --transcribe-file clip.wav`: proves the app binary can load the
 /// selected model and transcribe, with no microphone or permissions involved.
 enum SmokeTest {
-    /// Replay one JSON object per line through the real post-processing path
-    /// without recording, reading any windows, or touching the clipboard.
-    static func review(extraReview: Bool) async -> Never {
-        struct Example: Decodable {
-            let text: String
-            let screen: String?
-            let app: String?
-            let language: String?
-            let extraReview: Bool?
-        }
-        struct Output: Encodable {
-            let draft: String
-            let text: String
-            let review: String
-            let milliseconds: Int
-        }
-        do {
-            while let line = readLine() {
-                let example = try JSONDecoder().decode(Example.self, from: Data(line.utf8))
-                let start = Date()
-                let reviewer = (example.extraReview ?? extraReview) ? LocalReview() : nil
-                var around = Surroundings(app: example.app)
-                around.context.visible = String((example.screen ?? "").suffix(8000))
-                let draft = DictationDraft(raw: example.text, around: around, appliesEdits: true)
-                let result = await draft.finish(reviewer: reviewer, language: example.language, formatsLists: true)
-                let output = Output(
-                    draft: draft.draft, text: result.text, review: result.review,
-                    milliseconds: Int(Date().timeIntervalSince(start) * 1000)
-                )
-                FileHandle.standardOutput.write(try JSONEncoder().encode(output) + Data([10]))
-            }
-            exit(0)
-        } catch {
-            FileHandle.standardError.write(Data("error: \(error.localizedDescription)\n".utf8))
-            exit(1)
-        }
-    }
-
     @MainActor static func run(wav path: String) -> Never {
         do {
             print(try transcribe(path))
@@ -186,8 +143,8 @@ enum SmokeTest {
         guard try engine.transcribe(samples, language: language, clean: clean) == heard else {
             throw CoreError(message: "a parked model or a preview changed what was heard")
         }
-        let text = clean ? applyingEdits(in: heard) : heard
-        return settings.formatsLists ? formattingLists(in: text) : text
+        if let failure = engine.editingFailure { throw CoreError(message: failure) }
+        return engine.edit(heard, for: Surroundings(edits: clean, lists: settings.formatsLists))
     }
 }
 

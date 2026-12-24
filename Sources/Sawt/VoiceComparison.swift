@@ -18,8 +18,7 @@ struct VoiceTrial: Sendable, Identifiable {
             let engine = try SpeechEngine(modelID: model.id)
             let start = Recorder.now
             let raw = try engine.transcribe(samples, language: language, clean: edits)
-            let speech = edits ? applyingEdits(in: DictationContext.separateSentences(raw)) : raw
-            let text = lists ? formattingLists(in: speech) : speech
+            let text = engine.edit(raw, for: Surroundings(edits: edits, lists: lists))
             return VoiceTrial(
                 model: model, text: text, milliseconds: Int((Recorder.now - start) * 1000), failure: nil
             )

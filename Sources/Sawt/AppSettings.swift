@@ -22,13 +22,6 @@ final class AppSettings {
         set { defaults.set(newValue, forKey: "appliesEdits") }
     }
 
-    /// Extra model inference adds a noticeable pause after release. The fast
-    /// spelling and context checks run without it.
-    var reviewsDictation: Bool {
-        get { defaults.bool(forKey: "reviewsDictation") }
-        set { defaults.set(newValue, forKey: "reviewsDictation") }
-    }
-
     /// On unless turned off in the menu.
     var formatsLists: Bool {
         get { defaults.object(forKey: "formatsLists") as? Bool ?? true }

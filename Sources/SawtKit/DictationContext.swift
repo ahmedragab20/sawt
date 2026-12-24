@@ -32,7 +32,7 @@ public struct DictationContext: Sendable, Equatable {
     }
 
     /// Package names help the decoder only. Keep them out of the screen
-    /// text used by subsequent spelling corrections and review.
+    /// text used to finish what was heard.
     public func vocabulary(_ terms: [String], commands: @autoclosure () -> CommandVocabulary) -> [String] {
         guard terminalBuffer else { return terms }
         let tools = commands()
@@ -48,7 +48,7 @@ public struct DictationContext: Sendable, Equatable {
     }
 
     /// The vocabulary has a cap and breaks ties by first occurrence. Feed
-    /// it nearby lines first. The model prompt keeps the original order.
+    /// it nearby lines first.
     public var screen: String {
         func latestFirst(_ text: String) -> String {
             text.split(whereSeparator: \.isNewline).reversed().joined(separator: "\n")
@@ -60,37 +60,6 @@ public struct DictationContext: Sendable, Equatable {
     /// A short draft rarely contains the names in the discussion above it.
     public var needsWindowText: Bool {
         before.count + after.count + selection.count < 160
-    }
-
-    /// Keep the part nearest the insertion point. Encode as data so quoted
-    /// conversation and dictated instructions cannot change the prompt format.
-    public func prompt(speech: String, draft: String, app: String?) throws -> String {
-        var fields: [String: String] = [
-            "application": app ?? "",
-            "windowTitle": String(title.prefix(160)),
-            "visibleText": String(visible.suffix(900)),
-            "beforeCursor": String(before.suffix(650)),
-            "replacing": String(selection.prefix(180)),
-            "afterCursor": String(after.prefix(250)),
-        ]
-        fields = fields.filter { !$0.value.isEmpty }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        func quoted(_ text: String) throws -> String {
-            String(decoding: try encoder.encode(text), as: UTF8.self)
-        }
-        let context = String(decoding: try encoder.encode(fields), as: UTF8.self)
-        return "Context: \(context)\nSpeech: \(try quoted(speech))\nDRAFT: \(try quoted(draft))"
-    }
-
-    /// A recognizer can omit a space even within one hold. Limit repair
-    /// to plain words so URL queries, member access and operators survive.
-    public static func separateSentences(_ text: String) -> String {
-        guard text.contains("?") || text.contains("!") else { return text }
-        return text.replacingOccurrences(
-            of: #"(?<!\S)([A-Za-z]+[?!])(?=[A-Z][a-z]*[,.!?]?(?:\s|$))"#,
-            with: "$1 ", options: .regularExpression
-        )
     }
 
     static func endsProse(_ text: String) -> Bool {

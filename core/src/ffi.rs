@@ -4,22 +4,28 @@
 //! caller, who frees them with [`sawt_string_free`]. A failing call returns
 //! null or `false` and, when `error` is not null, stores a message there.
 
+use std::cell::OnceCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::ptr;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use transcribe_cpp::CancelToken;
 
 use crate::catalog::{Catalog, ModelEntry};
+use crate::editor::{Editor, Place};
 use crate::engine::Engine;
-use crate::learn::{self, Rule, Rules};
+use crate::learn::{self, Rule, Rules, SaidNames};
 use crate::store::{Phase, Store};
-use crate::{Error, Result, context, edits, lists};
+use crate::thinker::pieces::Vocabulary;
+use crate::{Error, Result};
 
 /// Opaque handle to a loaded model.
 pub struct SawtEngine {
     engine: Engine,
+    /// Without its model if that couldn't be loaded.
+    editor: Editor,
     /// The engine's own token, kept beside it so [`sawt_engine_stop_previews`]
     /// can reach it from another thread while a call is using `engine`.
     stop_previews: CancelToken,
@@ -173,22 +179,64 @@ pub unsafe extern "C" fn sawt_model_remove(model_id: *const c_char, error: *mut 
     .is_some()
 }
 
-/// Loads and prewarms a model. Blocks; call it off the main thread.
+/// Loads and prewarms a speech model, and the thinker at `thinker_path`, which
+/// may be null. Blocks; call it off the main thread. An engine whose thinker
+/// didn't load still works; `error` then says why.
 ///
 /// # Safety
-/// `model_id` must be a valid string, `error` null or a valid out-pointer.
+/// `model_id` must be a valid string, `thinker_path` null or a valid string, and
+/// `error` null or a valid out-pointer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sawt_engine_load(model_id: *const c_char, error: *mut *mut c_char) -> *mut SawtEngine {
+pub unsafe extern "C" fn sawt_engine_load(
+    model_id: *const c_char,
+    thinker_path: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut SawtEngine {
     guarded(error, || {
         // SAFETY: guaranteed by this function's contract.
-        let id = unsafe { from_c(model_id) }?.unwrap_or_default();
+        let (id, thinker) = unsafe { (from_c(model_id)?.unwrap_or_default(), from_c(thinker_path)?) };
         let catalog = Catalog::bundled();
         let mut engine = Engine::load(&catalog, &Store::open_default()?, id)?;
         engine.prewarm()?;
         let stop_previews = engine.preview_stopper();
-        Ok(Box::into_raw(Box::new(SawtEngine { engine, stop_previews })))
+        let editor = thinker.and_then(|path| guarded(error, || Editor::open(Path::new(path))));
+        Ok(Box::into_raw(Box::new(SawtEngine {
+            engine,
+            editor: editor.unwrap_or_default(),
+            stop_previews,
+        })))
     })
     .unwrap_or(ptr::null_mut())
+}
+
+/// Turns what was heard into what is pasted: slips go, spoken corrections and
+/// line breaks are made, lists take shape, and names are written as they are on
+/// screen or were learned. `place_json` is [`Place`] as JSON, or null. If the
+/// thinker fails, `error` says why, and only what was learned is applied.
+///
+/// # Safety
+/// `text` must be a valid string, `place_json` null or a valid string, and
+/// `error` null or a valid out-pointer. A live engine, from the same thread as
+/// [`sawt_engine_transcribe`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_engine_edit(
+    engine: *mut SawtEngine,
+    text: *const c_char,
+    place_json: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    guarded(error, || {
+        // SAFETY: guaranteed by this function's contract. The two fields are
+        // borrowed one by one, which leaves `stop_previews` to another thread.
+        let (engine, editor) = unsafe { (&(*engine).engine, &mut (*engine).editor) };
+        // SAFETY: guaranteed by this function's contract.
+        let text = unsafe { from_c(text) }?.unwrap_or_default();
+        // SAFETY: guaranteed by this function's contract.
+        let place = unsafe { place(place_json) }?;
+        let edited = guarded(error, || editor.edit(text, engine.times(text), &place));
+        Ok(edited.unwrap_or_else(|| editor.fix(text, &place)))
+    })
+    .map_or(ptr::null_mut(), |text| to_c(&text))
 }
 
 /// Transcribes 16 kHz mono floats. Returns the text, empty when the audio holds
@@ -320,35 +368,6 @@ unsafe fn pcm<'a>(samples: *const f32, count: usize) -> &'a [f32] {
     }
 }
 
-/// Turns a dictated list into list text. Other text comes back unchanged.
-///
-/// # Safety
-/// `text` must be a valid string, and `error` null or a valid out-pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sawt_format_lists(text: *const c_char, error: *mut *mut c_char) -> *mut c_char {
-    guarded(error, || {
-        // SAFETY: guaranteed by this function's contract.
-        let text = unsafe { from_c(text) }?.unwrap_or_default();
-        Ok(lists::format(text))
-    })
-    .map_or(ptr::null_mut(), |text| to_c(&text))
-}
-
-/// Makes the edits spoken in English text: corrections, "scratch that", fillers,
-/// and "new line". Other text comes back unchanged.
-///
-/// # Safety
-/// `text` must be a valid string, and `error` null or a valid out-pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sawt_apply_edits(text: *const c_char, error: *mut *mut c_char) -> *mut c_char {
-    guarded(error, || {
-        // SAFETY: guaranteed by this function's contract.
-        let text = unsafe { from_c(text) }?.unwrap_or_default();
-        Ok(edits::apply(text))
-    })
-    .map_or(ptr::null_mut(), |text| to_c(&text))
-}
-
 /// The same word error count used by `sawt eval`. Negative if there is no
 /// reference to score against.
 ///
@@ -414,115 +433,37 @@ pub unsafe extern "C" fn sawt_engine_set_vocabulary(engine: *mut SawtEngine, ter
     });
 }
 
-/// Where a dictation lands: the text on screen around it, and the app.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct Surroundings {
-    screen: String,
-    app: Option<String>,
-}
-
 /// # Safety
 /// `json` must be null or a valid string.
-unsafe fn surroundings(json: *const c_char) -> Result<Surroundings> {
+unsafe fn place(json: *const c_char) -> Result<Place> {
     // SAFETY: guaranteed by this function's contract.
     match unsafe { from_c(json) }? {
         Some(json) => serde_json::from_str(json).map_err(|error| Error::Manifest(error.to_string())),
-        None => Ok(Surroundings::default()),
+        None => Ok(Place::default()),
     }
 }
 
-/// Learned rules, or none if the file can't be read: a broken rules file must
-/// not stop dictation.
-fn learned() -> Option<Rules> {
-    Rules::open_default().ok()
-}
-
-/// Terms a model should expect where a dictation lands, as a JSON array: what
-/// learned rules mean, then the terms on screen. `context_json` is
-/// `{"screen": "...", "app": "bundle id"}`, both optional, or null.
+/// Terms a speech model should expect where a dictation lands, as a JSON array:
+/// what learned rules mean, then the names on screen. `place_json` is as for
+/// [`sawt_engine_edit`].
 ///
 /// # Safety
-/// `context_json` must be null or a valid string, `error` null or a valid out-pointer.
+/// As for [`sawt_engine_edit`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sawt_context_terms(context_json: *const c_char, error: *mut *mut c_char) -> *mut c_char {
-    guarded(error, || {
-        // SAFETY: guaranteed by this function's contract.
-        let around = unsafe { surroundings(context_json) }?;
-        let screen = context::terms(&around.screen);
-        let mut terms = learned()
-            .map(|rules| rules.vocabulary(around.app.as_deref(), &screen))
-            .unwrap_or_default();
-        for term in screen {
-            if !terms.contains(&term) {
-                terms.push(term);
-            }
-        }
-        Ok(serde_json::to_string(&terms).expect("terms serialize"))
-    })
-    .map_or(ptr::null_mut(), |json| to_c(&json))
-}
-
-/// Validates suggested edits against the original speech, draft, and context.
-/// No model-generated full text crosses the insertion boundary.
-///
-/// # Safety
-/// All arguments must be valid NUL-terminated strings.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sawt_review(
-    draft: *const c_char,
-    speech: *const c_char,
-    screen: *const c_char,
-    edits_json: *const c_char,
-) -> *mut c_char {
-    #[derive(Deserialize)]
-    struct Review {
-        edits: Vec<context::review::Edit>,
-    }
-    guarded(ptr::null_mut(), || {
-        // SAFETY: guaranteed by this function's contract.
-        let (draft, speech, screen, json) =
-            unsafe { (from_c(draft)?, from_c(speech)?, from_c(screen)?, from_c(edits_json)?) };
-        let (Some(draft), Some(speech), Some(screen), Some(json)) = (draft, speech, screen, json) else {
-            return Err(Error::Manifest("missing review input".to_owned()));
-        };
-        let review: Review = serde_json::from_str(json).map_err(|error| Error::Manifest(error.to_string()))?;
-        Ok(context::review::apply(draft, speech, screen, &review.edits))
-    })
-    .map_or(ptr::null_mut(), |text| to_c(&text))
-}
-
-/// Fits a transcript to where it lands: applies learned rules, then puts terms
-/// on screen in place of words that sound like them. `context_json` is as for
-/// [`sawt_context_terms`].
-///
-/// # Safety
-/// `text` must be a valid string, `context_json` null or a valid string, and
-/// `error` null or a valid out-pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sawt_fit_context(
-    text: *const c_char,
-    context_json: *const c_char,
+pub unsafe extern "C" fn sawt_engine_terms(
+    engine: *const SawtEngine,
+    place_json: *const c_char,
     error: *mut *mut c_char,
 ) -> *mut c_char {
     guarded(error, || {
+        // SAFETY: guaranteed by this function's contract. Only the `editor`
+        // field is borrowed, which leaves `stop_previews` to another thread.
+        let editor = unsafe { &(*engine).editor };
         // SAFETY: guaranteed by this function's contract.
-        let text = unsafe { from_c(text) }?.unwrap_or_default();
-        // SAFETY: guaranteed by this function's contract.
-        let around = unsafe { surroundings(context_json) }?;
-        let terms = context::terms(&around.screen);
-        let text = match learned() {
-            Some(rules) => rules.apply(text, around.app.as_deref(), &terms),
-            None => text.to_owned(),
-        };
-        Ok(context::fit_in_app(
-            &text,
-            &terms,
-            &around.screen,
-            around.app.as_deref(),
-        ))
+        let terms = editor.terms(&unsafe { place(place_json) }?);
+        Ok(serde_json::to_string(&terms).expect("terms serialize"))
     })
-    .map_or(ptr::null_mut(), |text| to_c(&text))
+    .map_or(ptr::null_mut(), |json| to_c(&json))
 }
 
 #[derive(Serialize)]
@@ -532,14 +473,18 @@ struct Fix<'a> {
 }
 
 /// The fixes between what was pasted and what the field holds now that look
-/// like a mishearing put right, as a JSON array of `{heard, meant}`.
+/// like a mishearing put right, as a JSON array of `{heard, meant}`. The word
+/// list of the model at `thinker` tells those apart from a change of mind.
+/// Without one, which may be null, any word could be an everyday one.
 ///
 /// # Safety
-/// `pasted` and `edited` must be valid strings, `error` null or a valid out-pointer.
+/// `pasted` and `edited` must be valid strings, `thinker` null or a valid
+/// string, and `error` null or a valid out-pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sawt_corrections(
     pasted: *const c_char,
     edited: *const c_char,
+    thinker: *const c_char,
     error: *mut *mut c_char,
 ) -> *mut c_char {
     guarded(error, || {
@@ -547,7 +492,15 @@ pub unsafe extern "C" fn sawt_corrections(
         let pasted = unsafe { from_c(pasted) }?.unwrap_or_default();
         // SAFETY: guaranteed by this function's contract.
         let edited = unsafe { from_c(edited) }?.unwrap_or_default();
-        let fixes = learn::corrections(pasted, edited);
+        // SAFETY: guaranteed by this function's contract.
+        let thinker = unsafe { from_c(thinker) }?;
+        // Few edits hold a fix, so the word list is only read for those.
+        let words = OnceCell::new();
+        let is_everyday = |word: &str| {
+            let words = words.get_or_init(|| Vocabulary::open(Path::new(thinker?)).ok());
+            words.as_ref().is_none_or(|words| words.is_everyday(word))
+        };
+        let fixes = learn::corrections(pasted, edited, is_everyday);
         let fixes: Vec<Fix> = fixes.iter().map(|(heard, meant)| Fix { heard, meant }).collect();
         Ok(serde_json::to_string(&fixes).expect("fixes serialize"))
     })
@@ -625,6 +578,32 @@ pub unsafe extern "C" fn sawt_rule_remove(heard: *const c_char, meant: *const c_
     .is_some()
 }
 
+/// Names on screen that were put right and are remembered, as a JSON array of
+/// strings, the latest last.
+///
+/// # Safety
+/// `error` must be null or a valid out-pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_names_json(error: *mut *mut c_char) -> *mut c_char {
+    guarded(error, || {
+        Ok(serde_json::to_string(SaidNames::open_default()?.list()).expect("names serialize"))
+    })
+    .map_or(ptr::null_mut(), |json| to_c(&json))
+}
+
+/// Forgets a remembered name, or all of them if `name` is null.
+///
+/// # Safety
+/// `name` must be null or a valid string, `error` null or a valid out-pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sawt_name_forget(name: *const c_char, error: *mut *mut c_char) -> bool {
+    guarded(error, || {
+        // SAFETY: guaranteed by this function's contract.
+        SaidNames::open_default()?.forget(unsafe { from_c(name) }?)
+    })
+    .is_some()
+}
+
 /// # Safety
 /// `engine` must be null or come from [`sawt_engine_load`], and not be used after.
 #[unsafe(no_mangle)]
@@ -678,48 +657,6 @@ mod tests {
         assert_eq!(value, "ab");
         // SAFETY: returned by this library and not yet freed.
         unsafe { sawt_string_free(text) };
-    }
-
-    #[test]
-    fn list_formatting_crosses_the_c_boundary_intact() {
-        let spoken = CString::new("نقاط، حليب، بيض").unwrap();
-        // SAFETY: `spoken` is a valid string and the error slot may be null.
-        let text = unsafe { sawt_format_lists(spoken.as_ptr(), ptr::null_mut()) };
-        assert!(!text.is_null());
-        // SAFETY: returned non-null by this library.
-        let value = unsafe { CStr::from_ptr(text) }.to_str().unwrap().to_owned();
-        assert_eq!(value, "- حليب\n- بيض");
-        // SAFETY: returned by this library and not yet freed.
-        unsafe { sawt_string_free(text) };
-    }
-
-    #[test]
-    fn spoken_edits_cross_the_c_boundary_intact() {
-        let spoken = CString::new("Meet at 3 pm. No wait. 4 pm. New line. Thanks").unwrap();
-        // SAFETY: `spoken` is a valid string and the error slot may be null.
-        let text = unsafe { sawt_apply_edits(spoken.as_ptr(), ptr::null_mut()) };
-        assert!(!text.is_null());
-        // SAFETY: returned non-null by this library.
-        let value = unsafe { CStr::from_ptr(text) }.to_str().unwrap().to_owned();
-        assert_eq!(value, "Meet at 4 pm.\nThanks");
-        // SAFETY: returned by this library and not yet freed.
-        unsafe { sawt_string_free(text) };
-    }
-
-    #[test]
-    fn review_uses_only_checked_spans_and_rejects_free_form_output() {
-        let draft = c"Fix the cash. Do not deploy.";
-        let review = |json: &CStr| {
-            // SAFETY: all arguments are valid C strings for the call.
-            unsafe { sawt_review(draft.as_ptr(), draft.as_ptr(), c"cache".as_ptr(), json.as_ptr()) }
-        };
-        assert!(review(c"Deploy now.").is_null());
-        let text = review(cr#"{"edits":[{"from":"cash","to":"cache"},{"from":"not","to":"now"}]}"#);
-        assert!(!text.is_null());
-        // SAFETY: returned non-null by this library, freed after the copy.
-        let value = unsafe { CStr::from_ptr(text).to_owned() };
-        unsafe { sawt_string_free(text) };
-        assert_eq!(value.as_c_str(), c"Fix the cache. Do not deploy.");
     }
 
     #[test]

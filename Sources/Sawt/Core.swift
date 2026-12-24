@@ -21,27 +21,34 @@ private func takeString(_ pointer: UnsafeMutablePointer<CChar>) -> String {
     return String(cString: pointer)
 }
 
-/// Makes the edits spoken in the text, such as "no wait". See `core/src/edits.rs`.
-func applyingEdits(in text: String) -> String {
-    sawt_apply_edits(text, nil).map(takeString) ?? text
-}
+/// The model that finishes the text, which the app carries. See `scripts/bundle.sh`.
+private let thinkerPath = Bundle.main.path(forResource: "thinker", ofType: "gguf")
 
-/// Turns a dictated list into list text. See `core/src/lists.rs`.
-func formattingLists(in text: String) -> String {
-    sawt_format_lists(text, nil).map(takeString) ?? text
-}
-
-/// Where a dictation lands. See `core/src/context.rs`.
+/// Where a dictation lands, and what the user wants done to it. See `core/src/editor.rs`.
 struct Surroundings: Encodable, Sendable {
     var context = DictationContext()
     /// The bundle identifier of the app it lands in.
     var app: String?
+    /// Slips go, and corrections and line breaks that were spoken are made.
+    var edits = true
+    var lists = true
+    /// Whether what was learned counts.
+    var personal = true
+    /// Whether names on screen that were put right may be remembered.
+    var learns = false
+
+    private enum Field: CodingKey {
+        case screen, app, edits, lists, personal, learns
+    }
 
     func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        var fields = ["screen": context.screen]
-        fields["app"] = app
-        try container.encode(fields)
+        var place = encoder.container(keyedBy: Field.self)
+        try place.encode(context.screen, forKey: .screen)
+        try place.encodeIfPresent(app, forKey: .app)
+        try place.encode(edits, forKey: .edits)
+        try place.encode(lists, forKey: .lists)
+        try place.encode(personal, forKey: .personal)
+        try place.encode(learns, forKey: .learns)
     }
 
     fileprivate var json: String {
@@ -49,63 +56,10 @@ struct Surroundings: Encodable, Sendable {
     }
 }
 
-/// Terms a model should expect where the text lands: learned ones, then those on screen.
-func contextTerms(_ around: Surroundings) -> [String] {
-    guard let json = sawt_context_terms(around.json, nil).map(takeString),
-          let terms = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else { return [] }
-    return around.context.vocabulary(terms, commands: .installed)
-}
-
-/// Applies learned rules, then puts terms on screen in place of words that sound like them.
-func fittingContext(in text: String, _ around: Surroundings) -> String {
-    sawt_fit_context(text, around.json, nil).map(takeString) ?? text
-}
-
-/// The same path for a hold and for a file replay. Spoken edits must happen
-/// before review so a correction can't bring a discarded sentence back.
-struct DictationDraft: Sendable {
-    let raw: String
-    let speech: String
-    let draft: String
-    let around: Surroundings
-
-    init(raw: String, around: Surroundings, appliesEdits: Bool) {
-        self.raw = raw
-        self.around = around
-        speech = appliesEdits ? applyingEdits(in: DictationContext.separateSentences(raw)) : raw
-        draft = fittingContext(in: speech, around)
-    }
-
-    func finish(reviewer: LocalReview?, language: String?, formatsLists: Bool) async -> FinishedDictation {
-        var text = draft
-        let status: String
-        if let reviewer, !draft.isEmpty {
-            switch await reviewer.review(
-                speech: speech, draft: draft, language: language, app: around.app, context: around.context
-            ) {
-            case let .suggestions(json):
-                if let reviewed = sawt_review(draft, speech, around.context.screen, json).map(takeString) {
-                    text = reviewed
-                    status = text == draft ? "Review kept the draft" : "Review corrected the draft"
-                } else {
-                    status = "Invalid review · kept draft"
-                }
-            case .unavailable: status = "Review unavailable · kept draft"
-            case .timedOut: status = "Review timed out · kept draft"
-            case .failed: status = "Review failed · kept draft"
-            case .skipped: status = "Outside review limits · kept draft"
-            }
-        } else {
-            status = "Review skipped"
-        }
-        return FinishedDictation(raw: raw, text: formatsLists ? formattingLists(in: text) : text, review: status)
-    }
-}
-
+/// What was heard, and what of it is pasted.
 struct FinishedDictation: Sendable {
     let raw: String
     let text: String
-    let review: String
 }
 
 /// A fix learned from the user's corrections. See `core/src/learn.rs`.
@@ -128,7 +82,7 @@ enum LearnedRules {
     /// Fixes between what was pasted and what the field holds now that look like a mishearing put right.
     static func corrections(pasted: String, edited: String) -> [(heard: String, meant: String)] {
         struct Fix: Decodable { let heard: String; let meant: String }
-        guard let json = sawt_corrections(pasted, edited, nil).map(takeString),
+        guard let json = sawt_corrections(pasted, edited, thinkerPath, nil).map(takeString),
               let fixes = try? JSONDecoder().decode([Fix].self, from: Data(json.utf8))
         else { return [] }
         return fixes.map { ($0.heard, $0.meant) }
@@ -148,6 +102,21 @@ enum LearnedRules {
     static func remove(heard: String, meant: String) throws {
         var error: UnsafeMutablePointer<CChar>?
         if !sawt_rule_remove(heard, meant, &error) { throw coreError(error) }
+    }
+}
+
+/// Names on screen that were put right. See `SaidNames` in `core/src/learn.rs`.
+enum RememberedNames {
+    static func all() throws -> [String] {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let json = sawt_names_json(&error) else { throw coreError(error) }
+        return try JSONDecoder().decode([String].self, from: Data(takeString(json).utf8))
+    }
+
+    /// Forgets one name, or all of them if it is nil.
+    static func forget(_ name: String?) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        if !sawt_name_forget(name, &error) { throw coreError(error) }
     }
 }
 
@@ -198,22 +167,37 @@ final class SpeechEngine: @unchecked Sendable {
     /// The terms last set, for a model that has to load again.
     private var vocabulary: String?
     let modelID: String
+    /// See `editingFailure`; under `lock` as well.
+    private var failure: String?
     private static let log = Logger(subsystem: "dev.sawt.app", category: "engine")
 
     /// Loads and prewarms; this blocks, so stay off the main thread.
     init(modelID: String) throws {
         self.modelID = modelID
-        handle = try Self.load(modelID)
+        (handle, failure) = try Self.load(modelID)
+    }
+
+    /// Why text is pasted as it was heard, if the model that finishes it didn't
+    /// load the last time. Safe from any thread.
+    var editingFailure: String? {
+        lock.withLock { failure }
     }
 
     deinit {
         if let handle { sawt_engine_free(handle) }
     }
 
-    private static func load(_ modelID: String) throws -> OpaquePointer {
+    private static func load(_ modelID: String) throws -> (OpaquePointer, editingFailure: String?) {
         var error: UnsafeMutablePointer<CChar>?
-        guard let handle = sawt_engine_load(modelID, &error) else { throw coreError(error) }
-        return handle
+        guard let handle = sawt_engine_load(modelID, thinkerPath, &error) else { throw coreError(error) }
+        var failure: String?
+        if thinkerPath == nil {
+            failure = "The model that finishes the text is missing from the app."
+        } else if error != nil {
+            failure = coreError(error).message
+        }
+        if let failure { log.error("pasting what was heard: \(failure, privacy: .public)") }
+        return (handle, failure)
     }
 
     /// Gives the model's memory back. The next use loads it again.
@@ -235,9 +219,12 @@ final class SpeechEngine: @unchecked Sendable {
 
     private func loaded() throws -> OpaquePointer {
         if let handle { return handle }
-        let fresh = try Self.load(modelID)
+        let (fresh, failure) = try Self.load(modelID)
         if let vocabulary { sawt_engine_set_vocabulary(fresh, vocabulary) }
-        lock.withLock { handle = fresh }
+        lock.withLock {
+            handle = fresh
+            self.failure = failure
+        }
         return fresh
     }
 
@@ -264,11 +251,26 @@ final class SpeechEngine: @unchecked Sendable {
         return takeString(text)
     }
 
-    /// Terms for a model that takes a vocabulary (Whisper, Qwen3-ASR,
-    /// Parakeet); others ignore them. Same queue as `transcribe`.
-    func setVocabulary(_ terms: @autoclosure () -> [String]) {
+    /// Turns what was heard into what is pasted. If that fails, it comes back as
+    /// heard: the words are already said. Same queue as `transcribe`, after it.
+    func edit(_ heard: String, for around: Surroundings) -> String {
+        var error: UnsafeMutablePointer<CChar>?
+        guard !heard.isEmpty, let handle = try? loaded() else { return heard }
+        let text = sawt_engine_edit(handle, heard, around.json, &error).map(takeString)
+        if error != nil {
+            Self.log.error("pasting what was heard after: \(coreError(error).message, privacy: .public)")
+        }
+        return text ?? heard
+    }
+
+    /// Tells a model that takes a vocabulary (Whisper, Qwen3-ASR, Parakeet) which
+    /// names to expect where the text lands. Same queue as `transcribe`.
+    func expect(namesFrom around: Surroundings) {
         guard let handle = try? loaded(), sawt_engine_takes_vocabulary(handle) else { return }
-        let json = String(decoding: (try? JSONEncoder().encode(terms())) ?? Data("[]".utf8), as: UTF8.self)
+        let found = sawt_engine_terms(handle, around.json, nil).map { Data(takeString($0).utf8) }
+        let names = found.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        let terms = around.context.vocabulary(names, commands: .installed)
+        let json = String(decoding: (try? JSONEncoder().encode(terms)) ?? Data("[]".utf8), as: UTF8.self)
         vocabulary = json
         sawt_engine_set_vocabulary(handle, json)
     }

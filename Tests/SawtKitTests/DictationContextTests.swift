@@ -21,39 +21,28 @@ import Testing
         }
     }
 
-    @Test func nearbyTextIsBoundedAndTheMostRecentConversationSurvives() throws {
+    @Test func nearbyTextIsBounded() {
         let before = String(repeating: "b", count: 6000) + "NEAR"
         let after = "NEXT" + String(repeating: "a", count: 5000)
-        var context = DictationContext(field: before + after, range: NSRange(location: before.utf16.count, length: 0))
+        let context = DictationContext(field: before + after, range: NSRange(location: before.utf16.count, length: 0))
         #expect(!context.needsWindowText)
-        #expect(context.before.count == 4000)
-        #expect(context.after.count == 1000)
-        context.visible = "OLD" + String(repeating: "c", count: 4000) + "recent"
-        let prompt = try context.prompt(speech: "Open it.", draft: "Open it.", app: "dev.sawt")
-        #expect(prompt.contains("NEAR"))
-        #expect(prompt.contains("NEXT"))
-        #expect(prompt.contains("recent"))
-        #expect(!prompt.contains("OLD"))
-        #expect(prompt.count < 2200)
+        #expect(context.before.count == 4000 && context.before.hasSuffix("NEAR"))
+        #expect(context.after.count == 1000 && context.after.hasPrefix("NEXT"))
     }
 
-    @Test func aLongWindowOffersTheNearestLinesFirstWithoutReorderingTheReview() throws {
+    @Test func aLongWindowOffersTheNearestLinesFirst() {
         var context = DictationContext()
         context.before = "oldCode()\nnearCursor()"
         context.after = "nextLine()\nfarAway()"
         context.visible = "olderMessage()\nlatestMessage()"
         let lines = context.screen.components(separatedBy: "\n")
         #expect(lines == ["nearCursor()", "oldCode()", "nextLine()", "farAway()", "latestMessage()", "olderMessage()"])
-        let prompt = try context.prompt(speech: "Open it.", draft: "Open it.", app: nil)
-        #expect(prompt.contains("olderMessage()\\nlatestMessage()"))
-        #expect(prompt.contains("oldCode()\\nnearCursor()"))
     }
 
-    @Test func titleComponentsAreSeparateFromProseAndTheOriginalTitleSurvivesReview() throws {
+    @Test func titleComponentsAreSeparateFromProse() {
         var context = DictationContext()
         context.title = "Datadog — project • docs"
         #expect(context.screen == "Datadog\nproject\ndocs")
-        #expect(try context.prompt(speech: "", draft: "", app: nil).contains(context.title))
     }
 
     @Test func terminalHintsComeFromInstalledCommandsAndNeverBecomeScreenText() throws {
@@ -121,14 +110,6 @@ import Testing
         #expect(context.insertion("!") == "!")
         context.before = "Ready? "
         #expect(context.insertion("If so") == "If so")
-    }
-
-    @Test func repairsJoinedQuestionsWithinOneRecordingWithoutSplittingCodeOrURLs() {
-        let repair = DictationContext.separateSentences
-        #expect(repair("New architecture?If so, continue!Then stop.") == "New architecture? If so, continue! Then stop.")
-        for text in ["Ready? If so", "https://example.org/search?Query=Hi", "foo?.bar", "a?Yes:No", "foo!Bar()", "v1.2.3"] {
-            #expect(repair(text) == text)
-        }
     }
 
     @Test func noAutomaticSpacesInsideIdentifiers() {
